@@ -1,0 +1,2677 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bedrock Lockout — 1v1 Bingo, Lockout & Draft</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PeerJS for serverless 1v1 WebRTC multiplayer -->
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            teamRed: '#ef4444',
+            teamBlue: '#3b82f6',
+            emeraldAccent: '#10b981',
+          },
+          boxShadow: {
+            'red-glow': '0 0 20px rgba(239, 68, 68, 0.35)',
+            'blue-glow': '0 0 20px rgba(59, 130, 246, 0.35)',
+            'emerald-glow': '0 0 20px rgba(16, 185, 129, 0.3)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Custom scrollbar & esports polish */
+    body {
+      background-color: #0b0f19;
+      background-image:
+        radial-gradient(circle at 15% 15%, rgba(239, 68, 68, 0.06) 0%, transparent 40%),
+        radial-gradient(circle at 85% 15%, rgba(59, 130, 246, 0.06) 0%, transparent 40%),
+        radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.05) 0%, transparent 40%);
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+
+    .board-cell {
+      transition: transform 0.14s ease, box-shadow 0.14s ease, background-color 0.18s ease, border-color 0.18s ease;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .board-cell:hover:not(:disabled) {
+      transform: translateY(-2px);
+    }
+    .board-cell:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    @keyframes pulseBorder {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+    .turn-pulse {
+      animation: pulseBorder 1.8s ease-in-out infinite;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.94); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .pop-in {
+      animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Pixel-clean subtle grid overlay */
+    .bg-grid-pattern {
+      background-size: 32px 32px;
+      background-image: linear-gradient(to right, rgba(255,255,255,0.025) 1px, transparent 1px),
+                        linear-gradient(to bottom, rgba(255,255,255,0.025) 1px, transparent 1px);
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-grid-pattern font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Custom Confirm / Modal Overlay -->
+  <div id="modal-overlay" class="fixed inset-0 z-[90] hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div id="modal-box" class="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl max-w-md w-full p-6 pop-in">
+      <h3 id="modal-title" class="text-xl font-bold text-white mb-2">Confirm</h3>
+      <p id="modal-message" class="text-slate-300 text-sm mb-6 leading-relaxed"></p>
+      <div id="modal-extra" class="mb-5 hidden"></div>
+      <div class="flex justify-end gap-3">
+        <button id="modal-cancel" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">Cancel</button>
+        <button id="modal-confirm" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main App Wrapper -->
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col min-h-screen">
+
+    <!-- Top Navigation Bar -->
+    <header class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 mb-6 border-b border-slate-800/80">
+      <div class="flex items-center gap-3">
+        <!-- Pixel-inspired Cube Logo SVG -->
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 via-teal-600 to-slate-800 p-0.5 shadow-emerald-glow shrink-0">
+          <div class="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
+            <svg viewBox="0 0 24 24" class="w-6 h-6" fill="none">
+              <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z" stroke="#10b981" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M12 22V12M12 12L3 7M12 12l9-5" stroke="#34d399" stroke-width="1.5" stroke-linejoin="round"/>
+              <rect x="9.5" y="9.5" width="5" height="5" fill="#ef4444" fill-opacity="0.85" rx="0.5"/>
+            </svg>
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xl sm:text-2xl font-black tracking-tight text-white">BEDROCK <span class="text-emerald-400">LOCKOUT</span></h1>
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">1v1</span>
+          </div>
+          <p class="text-xs text-slate-400">Minecraft Bedrock Edition Bingo, Lockout & MCSR-Style Draft</p>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <nav class="flex flex-wrap items-center gap-1.5 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800">
+        <button data-tab="lobby" class="nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5">
+          <span>Lobby</span>
+        </button>
+        <button data-tab="pool" class="nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5">
+          <span>Pool</span>
+          <span id="nav-pool-count" class="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-800 text-slate-300 font-mono">0</span>
+        </button>
+        <button data-tab="draft" class="nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5">
+          <span>Draft</span>
+        </button>
+        <button data-tab="board" class="nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5">
+          <span>Board</span>
+        </button>
+        <button data-tab="history" class="nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5">
+          <span>History</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main View Content -->
+    <main class="flex-1">
+
+      <!-- ==================== VIEW: LOBBY / SETUP ==================== -->
+      <section id="view-lobby" class="space-y-6">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+          <!-- Left Column: Multiplayer Connection & Profiles -->
+          <div class="lg:col-span-5 space-y-5">
+            <!-- Connection Card -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-base font-bold text-white flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                  1v1 Multiplayer (PeerJS)
+                </h2>
+                <span id="net-status-badge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                  Local / Solo
+                </span>
+              </div>
+
+              <!-- Player Names -->
+              <div class="grid grid-cols-2 gap-3 mb-4">
+                <div>
+                  <label class="block text-[11px] font-bold uppercase tracking-wider text-red-400 mb-1">Red Player (Host)</label>
+                  <input id="input-red-name" type="text" maxlength="16" value="Red Player"
+                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-red-500/40 focus:border-red-400 focus:outline-none text-sm text-white font-medium" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold uppercase tracking-wider text-blue-400 mb-1">Blue Player (Guest)</label>
+                  <input id="input-blue-name" type="text" maxlength="16" value="Blue Player"
+                    class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-blue-500/40 focus:border-blue-400 focus:outline-none text-sm text-white font-medium" />
+                </div>
+              </div>
+
+              <!-- Create / Join Buttons -->
+              <div class="space-y-3">
+                <div class="flex gap-2">
+                  <button id="btn-create-room" class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition shadow-emerald-glow active:scale-[0.98]">
+                    Create Room
+                  </button>
+                  <button id="btn-leave-room" class="hidden py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-red-600/80 text-slate-200 hover:text-white text-sm font-bold transition">
+                    Disconnect
+                  </button>
+                </div>
+
+                <!-- Host Room Code Display -->
+                <div id="room-code-box" class="hidden p-3 rounded-xl bg-slate-950 border border-emerald-500/40 flex items-center justify-between gap-3">
+                  <div>
+                    <p class="text-[10px] uppercase tracking-wider font-bold text-emerald-400">Room Code (Share with friend)</p>
+                    <p id="room-code-display" class="text-xl font-mono font-black tracking-[0.2em] text-white">-----</p>
+                  </div>
+                  <button id="btn-copy-code" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-emerald-300 transition">
+                    Copy Code
+                  </button>
+                </div>
+
+                <!-- Divider -->
+                <div class="relative py-1">
+                  <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-800"></div></div>
+                  <div class="relative flex justify-center"><span class="bg-slate-900 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">or join a room</span></div>
+                </div>
+
+                <!-- Join Room Input -->
+                <div class="flex gap-2">
+                  <input id="input-join-code" type="text" maxlength="8" placeholder="ROOM CODE"
+                    class="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-blue-400 focus:outline-none text-sm font-mono uppercase tracking-widest text-white placeholder:text-slate-600" />
+                  <button id="btn-join-room" class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold transition active:scale-[0.98]">
+                    Join
+                  </button>
+                </div>
+
+                <p id="net-helper-text" class="text-xs text-slate-400 leading-relaxed">
+                  Play online via PeerJS using a room code, or stay in <span class="text-slate-200 font-semibold">Local / Hotseat mode</span> to test or play on one screen.
+                </p>
+              </div>
+            </div>
+
+            <!-- Quick Rules Summary Card -->
+            <div class="bg-slate-900/70 border border-slate-800/80 rounded-2xl p-5 space-y-3">
+              <h3 class="text-sm font-bold text-slate-200">Win Conditions</h3>
+              <ul class="space-y-2 text-xs text-slate-400">
+                <li class="flex items-start gap-2">
+                  <span class="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span><strong class="text-slate-200">Shared 5×5 Lockout:</strong> First player to <strong class="text-emerald-300">13 squares</strong> wins. Claiming locks out your opponent.</span>
+                </li>
+                <li class="flex items-start gap-2">
+                  <span class="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span><strong class="text-slate-200">Shared 3×3 Lockout:</strong> First player to <strong class="text-emerald-300">5 squares</strong> wins.</span>
+                </li>
+                <li class="flex items-start gap-2">
+                  <span class="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span><strong class="text-slate-200">Separate Board Race:</strong> Each player gets their own board and races to complete <strong class="text-emerald-300">all 9 or 25 squares</strong>.</span>
+                </li>
+                <li class="flex items-start gap-2">
+                  <span class="mt-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span><strong class="text-slate-200">Timer:</strong> When enabled, it starts automatically on the <strong class="text-white">first claim</strong>. Highest score wins if time runs out.</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Right Column: Match Settings & Seed -->
+          <div class="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl flex flex-col justify-between gap-6">
+            <div class="space-y-5">
+              <div class="flex items-center justify-between">
+                <h2 class="text-base font-bold text-white">Match Settings</h2>
+                <span id="guest-lock-notice" class="hidden text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  Host controls settings
+                </span>
+              </div>
+
+              <!-- Game Mode & Board Size -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Game Mode</label>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button data-setting-mode="shared" class="setting-btn-mode py-2.5 px-3 rounded-xl border text-xs font-bold transition">
+                      Shared Lockout
+                    </button>
+                    <button data-setting-mode="separate" class="setting-btn-mode py-2.5 px-3 rounded-xl border text-xs font-bold transition">
+                      Separate Race
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Board Size</label>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button data-setting-size="5" class="setting-btn-size py-2.5 px-3 rounded-xl border text-xs font-bold transition">
+                      5 × 5 (25)
+                    </button>
+                    <button data-setting-size="3" class="setting-btn-size py-2.5 px-3 rounded-xl border text-xs font-bold transition">
+                      3 × 3 (9)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Generation Method & Rerolls -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Board Generation</label>
+                  <div class="grid grid-cols-2 gap-2">
+                    <button data-setting-gen="draft" class="setting-btn-gen py-2.5 px-3 rounded-xl border text-xs font-bold transition">
+                      MCSR Draft
+                    </button>
+                    <button data-setting-gen="instant" class="setting-btn-gen py-2.5 px-3 rounded-xl border text-xs font-bold transition">
+                      Instant Random
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Draft Rerolls (Per Player)</label>
+                  <div class="flex items-center gap-2">
+                    <input id="input-rerolls" type="number" min="0" max="10" value="2"
+                      class="w-24 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm font-mono font-bold text-white" />
+                    <span class="text-xs text-slate-400">Default: 2 rerolls</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Optional Match Timer -->
+              <div class="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <label for="toggle-timer" class="text-sm font-bold text-white cursor-pointer">Optional Match Timer</label>
+                    <p class="text-[11px] text-slate-400">Starts automatically on the first claim.</p>
+                  </div>
+                  <label class="relative inline-flex items-center cursor-pointer">
+                    <input id="toggle-timer" type="checkbox" class="sr-only peer" />
+                    <div class="w-11 h-6 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                  </label>
+                </div>
+
+                <div id="timer-duration-wrap" class="flex flex-wrap items-center gap-2 opacity-50 pointer-events-none transition">
+                  <button data-timer-preset="15" class="timer-preset-btn px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 transition">15m</button>
+                  <button data-timer-preset="20" class="timer-preset-btn px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 transition">20m</button>
+                  <button data-timer-preset="30" class="timer-preset-btn px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 transition">30m</button>
+                  <button data-timer-preset="45" class="timer-preset-btn px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 transition">45m</button>
+                  <button data-timer-preset="60" class="timer-preset-btn px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 transition">60m</button>
+                  <div class="flex items-center gap-1.5 ml-auto">
+                    <span class="text-xs text-slate-400">Custom (min):</span>
+                    <input id="input-timer-minutes" type="number" min="1" max="180" value="30"
+                      class="w-16 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none text-xs font-mono font-bold text-white" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Seed Generator -->
+              <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Seed (Deterministic Boards & Drafts)</label>
+                <div class="flex gap-2">
+                  <input id="input-seed" type="text" maxlength="32" placeholder="Enter seed or randomize"
+                    class="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm font-mono text-white" />
+                  <button id="btn-random-seed" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-emerald-300 transition whitespace-nowrap">
+                    Random Seed
+                  </button>
+                </div>
+              </div>
+
+              <!-- Difficulty & Dimension Filters -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Difficulty Filter</label>
+                  <div class="flex flex-wrap gap-2">
+                    <button data-filter-diff="Easy" class="filter-diff-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition">Easy</button>
+                    <button data-filter-diff="Medium" class="filter-diff-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition">Medium</button>
+                    <button data-filter-diff="Hard" class="filter-diff-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition">Hard</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">Dimension Filter</label>
+                  <div class="flex flex-wrap gap-2">
+                    <button data-filter-dim="Overworld" class="filter-dim-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition">Overworld</button>
+                    <button data-filter-dim="Nether" class="filter-dim-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition">Nether</button>
+                    <button data-filter-dim="End" class="filter-dim-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition">End</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Eligible Pool Counter -->
+              <div class="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800">
+                <span class="text-slate-400">Eligible objectives matching current filters:</span>
+                <span id="lobby-eligible-count" class="font-mono font-bold text-emerald-400">0</span>
+              </div>
+            </div>
+
+            <!-- Start Match Action -->
+            <div class="pt-2">
+              <button id="btn-start-match" class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-base font-black tracking-wide uppercase shadow-emerald-glow transition active:scale-[0.99]">
+                Start Match
+              </button>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: OBJECTIVE POOL MANAGER ==================== -->
+      <section id="view-pool" class="hidden space-y-5">
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 class="text-lg font-bold text-white">Objective Pool Manager</h2>
+              <p class="text-xs text-slate-400">Customize your Bedrock-friendly tasks. Changes auto-save to your browser.</p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button id="btn-pool-add" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">+ Add Task</button>
+              <button id="btn-pool-export" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition border border-slate-700">Export JSON</button>
+              <label class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition border border-slate-700 cursor-pointer">
+                Import JSON
+                <input id="input-pool-import" type="file" accept=".json,application/json" class="hidden" />
+              </label>
+              <button id="btn-pool-reset" class="px-3.5 py-2 rounded-xl bg-red-950/60 hover:bg-red-900/70 text-red-300 text-xs font-bold transition border border-red-800/60">Reset Default</button>
+            </div>
+          </div>
+
+          <!-- Search & Filters -->
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <input id="pool-search" type="text" placeholder="Search objectives..."
+              class="sm:col-span-5 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm text-white" />
+            <select id="pool-filter-diff" class="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200 focus:outline-none">
+              <option value="ALL">All Difficulties</option>
+              <option value="Easy">Easy</option>
+              <option value="Medium">Medium</option>
+              <option value="Hard">Hard</option>
+            </select>
+            <select id="pool-filter-dim" class="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200 focus:outline-none">
+              <option value="ALL">All Dimensions</option>
+              <option value="Overworld">Overworld</option>
+              <option value="Nether">Nether</option>
+              <option value="End">End</option>
+            </select>
+            <select id="pool-filter-status" class="sm:col-span-3 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200 focus:outline-none">
+              <option value="ALL">All Statuses</option>
+              <option value="ENABLED">Enabled Only</option>
+              <option value="DISABLED">Disabled Only</option>
+            </select>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pt-1">
+            <span>Showing <strong id="pool-showing-count" class="text-white">0</strong> of <strong id="pool-total-count" class="text-white">0</strong> tasks (<strong id="pool-enabled-count" class="text-emerald-400">0</strong> enabled)</span>
+            <div class="flex gap-2">
+              <button id="btn-pool-enable-filtered" class="text-emerald-400 hover:underline font-semibold">Enable Shown</button>
+              <span>•</span>
+              <button id="btn-pool-disable-filtered" class="text-slate-400 hover:text-red-400 hover:underline font-semibold">Disable Shown</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Objective Table -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+          <div class="max-h-[60vh] overflow-y-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-slate-950/90 sticky top-0 z-10 text-[11px] uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-3 px-4 w-12 text-center">On</th>
+                  <th class="py-3 px-4">Objective</th>
+                  <th class="py-3 px-4 w-28">Difficulty</th>
+                  <th class="py-3 px-4 w-28">Dimension</th>
+                  <th class="py-3 px-4 w-28 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="pool-tbody" class="divide-y divide-slate-800/70 text-sm"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: DRAFT PHASE ==================== -->
+      <section id="view-draft" class="hidden space-y-6">
+        <!-- Empty State -->
+        <div id="draft-empty-state" class="bg-slate-900/80 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
+          <p class="text-lg font-bold text-slate-200">No Active Draft</p>
+          <p class="text-sm text-slate-400">Configure your match in the Lobby and choose <span class="text-emerald-400 font-semibold">MCSR Draft</span> to begin drafting objectives.</p>
+          <button onclick="switchTab('lobby')" class="mt-2 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition">Go to Lobby</button>
+        </div>
+
+        <!-- Active Draft UI -->
+        <div id="draft-active-ui" class="hidden space-y-6">
+          <!-- Draft Header Bar -->
+          <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
+            <div class="flex items-center gap-4">
+              <div id="draft-turn-pill" class="px-4 py-2 rounded-xl font-black text-sm uppercase tracking-wider turn-pulse">
+                RED'S TURN
+              </div>
+              <div>
+                <p id="draft-progress-label" class="text-sm font-bold text-white">Drafting Square 1 of 25</p>
+                <p id="draft-mode-sub" class="text-xs text-slate-400">Shared 5×5 Lockout • Seed: <span class="font-mono text-slate-300" id="draft-seed-label">-</span></p>
+              </div>
+            </div>
+
+            <!-- Reroll Counters -->
+            <div class="flex items-center gap-3">
+              <div class="px-3 py-1.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs">
+                <span class="text-red-400 font-bold" id="draft-red-name">Red</span>
+                <span class="text-slate-400 ml-1">Rerolls:</span>
+                <span class="font-mono font-bold text-white ml-1" id="draft-red-rerolls">2</span>
+              </div>
+              <div class="px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs">
+                <span class="text-blue-400 font-bold" id="draft-blue-name">Blue</span>
+                <span class="text-slate-400 ml-1">Rerolls:</span>
+                <span class="font-mono font-bold text-white ml-1" id="draft-blue-rerolls">2</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Progress Bar -->
+          <div class="w-full bg-slate-900 rounded-full h-2.5 overflow-hidden border border-slate-800">
+            <div id="draft-progress-bar" class="h-full bg-gradient-to-r from-red-500 via-emerald-400 to-blue-500 transition-all duration-300" style="width: 0%;"></div>
+          </div>
+
+          <!-- Two Choice Cards -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold uppercase tracking-wider text-slate-400">Choose 1 Objective (Unchosen is Discarded)</h3>
+              <button id="btn-draft-reroll" class="px-4 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 text-xs font-bold transition disabled:opacity-40 disabled:cursor-not-allowed">
+                Reroll Choices
+              </button>
+            </div>
+
+            <div id="draft-choices-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <!-- Populated by JS -->
+            </div>
+            <p id="draft-wait-note" class="hidden text-center text-xs text-slate-400 italic">Waiting for opponent to pick...</p>
+          </div>
+
+          <!-- Live Drafted Board Preview -->
+          <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-bold text-slate-200">Board Preview</h3>
+              <button id="btn-abort-draft" class="text-xs text-red-400 hover:text-red-300 font-semibold">Cancel Draft</button>
+            </div>
+            <div id="draft-preview-container" class="grid gap-4">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: ACTIVE MATCH BOARD ==================== -->
+      <section id="view-board" class="hidden space-y-5">
+        <!-- Empty State -->
+        <div id="board-empty-state" class="bg-slate-900/80 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
+          <p class="text-lg font-bold text-slate-200">No Active Match</p>
+          <p class="text-sm text-slate-400">Head over to the Lobby to start an Instant Random match or an MCSR-Style Draft.</p>
+          <button onclick="switchTab('lobby')" class="mt-2 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition">Go to Lobby</button>
+        </div>
+
+        <!-- Active Match UI -->
+        <div id="board-active-ui" class="hidden space-y-4">
+          <!-- Team Scoreboard & Timer Header -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+            <!-- Red Team Header -->
+            <div class="lg:col-span-4 bg-gradient-to-r from-red-950/70 to-slate-900/90 border border-red-500/40 rounded-2xl p-4 flex items-center justify-between shadow-lg">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-red-500/20 border border-red-500/50 flex items-center justify-center font-black text-red-400 text-lg">R</div>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span id="board-red-name" class="font-bold text-white text-sm sm:text-base">Red Player</span>
+                    <span id="board-red-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                  </div>
+                  <p class="text-[11px] text-red-300/80">Target: <span id="board-target-red">13</span> squares</p>
+                </div>
+              </div>
+              <div class="text-right">
+                <span id="board-red-score" class="text-3xl font-black font-mono text-red-400">0</span>
+              </div>
+            </div>
+
+            <!-- Center Match Info & Timer -->
+            <div class="lg:col-span-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-3 flex flex-col items-center justify-center text-center shadow-lg">
+              <div id="board-timer-display" class="text-2xl sm:text-3xl font-black font-mono tracking-wider text-white">
+                30:00
+              </div>
+              <p id="board-timer-status" class="text-[11px] font-semibold text-emerald-400 mt-0.5">Starts on first claim</p>
+              <p id="board-meta-label" class="text-[10px] text-slate-500 font-mono mt-1">Shared 5×5 • Seed: -</p>
+            </div>
+
+            <!-- Blue Team Header -->
+            <div class="lg:col-span-4 bg-gradient-to-l from-blue-950/70 to-slate-900/90 border border-blue-500/40 rounded-2xl p-4 flex items-center justify-between shadow-lg">
+              <div class="text-left">
+                <span id="board-blue-score" class="text-3xl font-black font-mono text-blue-400">0</span>
+              </div>
+              <div class="flex items-center gap-3 text-right">
+                <div>
+                  <div class="flex items-center justify-end gap-2">
+                    <span id="board-blue-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span id="board-blue-name" class="font-bold text-white text-sm sm:text-base">Blue Player</span>
+                  </div>
+                  <p class="text-[11px] text-blue-300/80">Target: <span id="board-target-blue">13</span> squares</p>
+                </div>
+                <div class="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/50 flex items-center justify-center font-black text-blue-400 text-lg">B</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Controls Bar -->
+          <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3">
+            <!-- Local/Hotseat Claim As Toggle -->
+            <div id="local-claim-toggle" class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-slate-400">Claim as:</span>
+              <button id="btn-claim-as-red" class="px-3 py-1 rounded-lg text-xs font-bold border transition">Red</button>
+              <button id="btn-claim-as-blue" class="px-3 py-1 rounded-lg text-xs font-bold border transition">Blue</button>
+            </div>
+
+            <!-- Separate Mode Board View Switcher -->
+            <div id="separate-board-switcher" class="hidden flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+              <button data-sep-view="both" class="sep-view-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">Side by Side</button>
+              <button data-sep-view="red" class="sep-view-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">Red Board</button>
+              <button data-sep-view="blue" class="sep-view-btn px-2.5 py-1 rounded-lg text-xs font-bold transition">Blue Board</button>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 ml-auto">
+              <button id="btn-undo-claim" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition disabled:opacity-40" disabled>
+                Undo Last
+              </button>
+              <button id="btn-clear-claims" class="px-3 py-1.5 rounded-xl bg-red-950/60 hover:bg-red-900/70 border border-red-800/50 text-red-300 text-xs font-bold transition">
+                Clear All
+              </button>
+              <button id="btn-rematch" class="px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold transition">
+                Rematch
+              </button>
+            </div>
+          </div>
+
+          <!-- Victory Banner -->
+          <div id="victory-banner" class="hidden rounded-2xl p-6 text-center border shadow-2xl pop-in space-y-3">
+            <h2 id="victory-title" class="text-2xl sm:text-4xl font-black tracking-tight uppercase">RED WINS!</h2>
+            <p id="victory-subtitle" class="text-sm text-slate-200"></p>
+            <div class="flex justify-center gap-3 pt-2">
+              <button id="btn-victory-rematch" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition">Rematch</button>
+              <button onclick="switchTab('lobby')" class="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-bold transition">Back to Lobby</button>
+            </div>
+          </div>
+
+          <!-- Boards Container -->
+          <div id="boards-render-area" class="w-full">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: MATCH HISTORY ==================== -->
+      <section id="view-history" class="hidden space-y-4">
+        <div class="flex items-center justify-between bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5">
+          <div>
+            <h2 class="text-lg font-bold text-white">Match History</h2>
+            <p class="text-xs text-slate-400">Saved locally in your browser.</p>
+          </div>
+          <button id="btn-clear-history" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-red-900/60 text-slate-300 hover:text-red-200 text-xs font-bold transition border border-slate-700">
+            Clear History
+          </button>
+        </div>
+        <div id="history-list" class="space-y-3"></div>
+      </section>
+
+    </main>
+
+    <footer class="mt-10 pt-4 border-t border-slate-800/70 text-center text-xs text-slate-500">
+      Bedrock Lockout • Open-source single-file web app ready for GitHub Pages • PeerJS serverless 1v1
+    </footer>
+  </div>
+
+  <!-- Add / Edit Objective Modal -->
+  <div id="obj-modal" class="fixed inset-0 z-[95] hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl max-w-md w-full p-6 pop-in space-y-4">
+      <h3 id="obj-modal-title" class="text-lg font-bold text-white">Add Objective</h3>
+      <div>
+        <label class="block text-xs font-bold text-slate-400 uppercase mb-1">Objective Name</label>
+        <input id="obj-modal-text" type="text" maxlength="100" placeholder="e.g. Mine Diamond Ore"
+          class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm text-white" />
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-400 uppercase mb-1">Difficulty</label>
+          <select id="obj-modal-diff" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none">
+            <option value="Easy">Easy</option>
+            <option value="Medium">Medium</option>
+            <option value="Hard">Hard</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-400 uppercase mb-1">Dimension</label>
+          <select id="obj-modal-dim" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none">
+            <option value="Overworld">Overworld</option>
+            <option value="Nether">Nether</option>
+            <option value="End">End</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="obj-modal-cancel" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold">Cancel</button>
+        <button id="obj-modal-save" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold">Save Task</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. DEFAULT BEDROCK-FRIENDLY OBJECTIVE DATABASE
+    //    Format: [text, difficulty, dimension]
+    // =========================================================================
+    const DEFAULT_OBJECTIVES_RAW = [
+      ["Break any Armor Piece", "Easy", "Overworld"],
+      ["Break any Tool", "Easy", "Overworld"],
+      ["Break Fishing Rod", "Medium", "Overworld"],
+      ["Break Shield", "Medium", "Overworld"],
+      ["Breed 4 Unique Animals", "Easy", "Overworld"],
+      ["Breed 6 Unique Animals", "Medium", "Overworld"],
+      ["Breed 8 Unique Animals", "Hard", "Overworld"],
+      ["Breed Armadillos", "Medium", "Overworld"],
+      ["Breed Camels", "Medium", "Overworld"],
+      ["Breed Chickens", "Easy", "Overworld"],
+      ["Breed Cows", "Easy", "Overworld"],
+      ["Breed Foxes", "Medium", "Overworld"],
+      ["Breed Frogs", "Hard", "Overworld"],
+      ["Breed Goats", "Medium", "Overworld"],
+      ["Breed Hoglins", "Hard", "Nether"],
+      ["Breed Pigs", "Easy", "Overworld"],
+      ["Breed Rabbits", "Medium", "Overworld"],
+      ["Breed Sheep", "Easy", "Overworld"],
+      ["Breed Striders", "Medium", "Nether"],
+      ["Brew a Lingering Potion", "Hard", "End"],
+      ["Brew a Potion of Healing", "Medium", "Nether"],
+      ["Brew a Potion of Invisibility", "Medium", "Nether"],
+      ["Brew a Potion of Poison", "Medium", "Nether"],
+      ["Brew a Potion of Swiftness", "Medium", "Nether"],
+      ["Brew a Potion of Water Breathing", "Medium", "Nether"],
+      ["Brew a Potion of Weakness", "Medium", "Nether"],
+      ["Compost 3 Unique Foods", "Easy", "Overworld"],
+      ["Compost 5 Unique Foods", "Easy", "Overworld"],
+      ["Compost 7 Unique Foods", "Medium", "Overworld"],
+      ["Construct an Iron Golem", "Medium", "Overworld"],
+      ["Craft 20 Unique Items", "Easy", "Overworld"],
+      ["Craft 50 Unique Items", "Medium", "Overworld"],
+      ["Craft 100 Unique Items", "Hard", "Overworld"],
+      ["Create a Copper Golem", "Medium", "Overworld"],
+      ["Deal 400 damage", "Medium", "Overworld"],
+      ["Decorate Shield with Banner", "Easy", "Overworld"],
+      ["Die by Drowning", "Easy", "Overworld"],
+      ["Die by falling in Void", "Hard", "End"],
+      ["Die by falling off Vines", "Easy", "Overworld"],
+      ["Die by Freezing", "Medium", "Overworld"],
+      ["Die by Magic", "Medium", "Overworld"],
+      ["Die to [Intentional Game Design]", "Easy", "Nether"],
+      ["Die to Bee Sting", "Easy", "Overworld"],
+      ["Die to Berry Bush", "Easy", "Overworld"],
+      ["Die to Cactus", "Easy", "Overworld"],
+      ["Die to falling Anvil", "Medium", "Overworld"],
+      ["Die to Falling Stalactite", "Medium", "Overworld"],
+      ["Die to Firework Rocket", "Medium", "Overworld"],
+      ["Die to Iron Golem", "Easy", "Overworld"],
+      ["Die to Polar Bear", "Medium", "Overworld"],
+      ["Die to Pufferfish", "Medium", "Overworld"],
+      ["Die to Sulfur Cube", "Hard", "Overworld"],
+      ["Die to TNT Minecart", "Medium", "Overworld"],
+      ["Die to Trident", "Medium", "Overworld"],
+      ["Die to Warden", "Hard", "Overworld"],
+      ["Drink Honey Bottle", "Easy", "Overworld"],
+      ["Drink Water Bottle", "Easy", "Overworld"],
+      ["Duplicate Allay", "Hard", "Overworld"],
+      ["Duplicate any Armor Trim", "Hard", "Overworld"],
+      ["Eat 5 Unique Food", "Easy", "Overworld"],
+      ["Eat 10 Unique Food", "Easy", "Overworld"],
+      ["Eat 15 Unique Food", "Medium", "Overworld"],
+      ["Eat 20 Unique Food", "Medium", "Overworld"],
+      ["Eat 25 Unique Food", "Hard", "Overworld"],
+      ["Eat a Glow Berry", "Easy", "Overworld"],
+      ["Eat a Poisonous Potato", "Medium", "Overworld"],
+      ["Eat a slice of Cake", "Medium", "Overworld"],
+      ["Eat Beetroot Soup", "Easy", "Overworld"],
+      ["Eat Chorus Fruit", "Hard", "End"],
+      ["Eat Cookie", "Easy", "Overworld"],
+      ["Eat every type of Soup", "Hard", "Overworld"],
+      ["Eat Pumpkin Pie", "Easy", "Overworld"],
+      ["Eat Rabbit Stew", "Medium", "Overworld"],
+      ["Eat Suspicious Stew", "Easy", "Overworld"],
+      ["Empty Hunger Bar", "Easy", "Overworld"],
+      ["Enrage Enderman", "Easy", "Overworld"],
+      ["Enrage Zombified Piglin", "Easy", "Nether"],
+      ["Enter Nether", "Easy", "Nether"],
+      ["Enter The End", "Hard", "End"],
+      ["Explode End Crystal", "Hard", "Nether"],
+      ["Feed Golden Dandelion to any Baby Mob", "Medium", "Overworld"],
+      ["Fill a Decorated Pot", "Easy", "Overworld"],
+      ["Fill an Armor Stand", "Easy", "Overworld"],
+      ["Fill Campfire with 4 Food Items", "Easy", "Overworld"],
+      ["Fill Chiseled Bookshelf", "Medium", "Overworld"],
+      ["Fill Composter and get Bone Meal", "Easy", "Overworld"],
+      ["Fill Inventory with Mushroom Stew", "Medium", "Overworld"],
+      ["Fill Inventory with unique items", "Easy", "Overworld"],
+      ["Find a Bastion", "Medium", "Nether"],
+      ["Find a Fortress", "Medium", "Nether"],
+      ["Find a Stronghold", "Hard", "Overworld"],
+      ["Find an End City", "Hard", "End"],
+      ["Fully charge a Respawn Anchor", "Hard", "Nether"],
+      ["Get 3 Status Effects at once", "Easy", "Overworld"],
+      ["Get 4 Status Effects at once", "Medium", "Overworld"],
+      ["Get 6 Status Effects at once", "Hard", "Overworld"],
+      ["Get Absorption", "Medium", "Overworld"],
+      ["Get Bad Omen", "Medium", "Overworld"],
+      ["Get hit by a Snow Golem", "Easy", "Overworld"],
+      ["Get Jump Boost", "Medium", "Overworld"],
+      ["Get Levitation", "Hard", "End"],
+      ["Get Mining Fatigue", "Medium", "Overworld"],
+      ["Get Nausea", "Medium", "Overworld"],
+      ["Get Poison", "Easy", "Overworld"],
+      ["Get Weakness", "Medium", "Overworld"],
+      ["Give a Diamond to a Fox", "Medium", "Overworld"],
+      ["Have your Shield disabled", "Medium", "Overworld"],
+      ["Kill 7 Unique Hostile Mobs", "Easy", "Overworld"],
+      ["Kill 10 Unique Hostile Mobs", "Medium", "Overworld"],
+      ["Kill 13 Unique Hostile Mobs", "Hard", "Overworld"],
+      ["Kill 15 Unique Hostile Mobs", "Hard", "Overworld"],
+      ["Kill 20 Arthropods", "Medium", "Overworld"],
+      ["Kill 30 Undead Mobs", "Medium", "Overworld"],
+      ["Kill 100 mobs", "Hard", "Overworld"],
+      ["Kill all Raid Mobs", "Hard", "Overworld"],
+      ["Kill Bat", "Easy", "Overworld"],
+      ["Kill Bogged", "Medium", "Overworld"],
+      ["Kill Breeze using Wind Charge", "Hard", "Overworld"],
+      ["Kill Colored Sheep", "Easy", "Overworld"],
+      ["Kill Elder Guardian", "Hard", "Overworld"],
+      ["Kill Ghast", "Medium", "Nether"],
+      ["Kill Guardian", "Medium", "Overworld"],
+      ["Kill Husk", "Easy", "Overworld"],
+      ["Kill Parched", "Medium", "Overworld"],
+      ["Kill Pillager using Crossbow", "Medium", "Overworld"],
+      ["Kill Silverfish", "Medium", "Overworld"],
+      ["Kill Snow Golem", "Easy", "Overworld"],
+      ["Kill Snow Golem in The Nether", "Medium", "Nether"],
+      ["Kill Stray", "Medium", "Overworld"],
+      ["Kill Warden", "Hard", "Overworld"],
+      ["Kill Witch", "Medium", "Overworld"],
+      ["Kill Zoglin", "Hard", "Overworld"],
+      ["Kill Zombie Villager", "Easy", "Overworld"],
+      ["Leash 4 unique Mobs at once", "Easy", "Overworld"],
+      ["Leash 6 unique Mobs at once", "Medium", "Overworld"],
+      ["Leash 8 unique Mobs at once", "Hard", "Overworld"],
+      ["Leash an Iron Golem", "Easy", "Overworld"],
+      ["Light a Candle", "Easy", "Overworld"],
+      ["Lock a Map using Cartography Table", "Easy", "Overworld"],
+      ["Mine 3 types of Ice", "Hard", "Overworld"],
+      ["Mine a Spawner", "Easy", "Overworld"],
+      ["Mine Crafter", "Medium", "Overworld"],
+      ["Mine Diamond Ore", "Easy", "Overworld"],
+      ["Mine Emerald Ore", "Medium", "Overworld"],
+      ["Mine Obsidian", "Easy", "Overworld"],
+      ["Mine Sea Lantern", "Medium", "Overworld"],
+      ["Mine Turtle Egg", "Hard", "Overworld"],
+      ["Name a Ghast 'Dinnerbone'", "Hard", "Nether"],
+      ["Name a Sheep 'jeb_'", "Medium", "Overworld"],
+      ["Name an Iron Golem 'Dinnerbone'", "Medium", "Overworld"],
+      ["Obtain 2 Unique Armor Trims", "Medium", "Overworld"],
+      ["Obtain 3 types of Horse Armor", "Hard", "Overworld"],
+      ["Obtain 3 Unique Banner Patterns", "Medium", "Overworld"],
+      ["Obtain 3 Unique Music Discs", "Hard", "Overworld"],
+      ["Obtain 4 Unique Mushrooms", "Medium", "Nether"],
+      ["Obtain 4 Unique Saplings", "Medium", "Overworld"],
+      ["Obtain 4 Unique Seeds", "Easy", "Overworld"],
+      ["Obtain 6 Unique Buckets", "Medium", "Overworld"],
+      ["Obtain 6 Unique Flowers", "Easy", "Overworld"],
+      ["Obtain 7 Unique Workstations", "Easy", "Overworld"],
+      ["Obtain 12 Unique Dyes", "Medium", "Overworld"],
+      ["Obtain 16 Glow Lichen", "Easy", "Overworld"],
+      ["Obtain 32 Arrows", "Easy", "Overworld"],
+      ["Obtain 64 Arrows", "Medium", "Overworld"],
+      ["Obtain 64 Coarse Dirt", "Easy", "Overworld"],
+      ["Obtain 64 Colored Concrete", "Medium", "Overworld"],
+      ["Obtain 64 Colored Wool", "Easy", "Overworld"],
+      ["Obtain 64 Name Tags", "Hard", "Overworld"],
+      ["Obtain 64 of any Flower", "Easy", "Overworld"],
+      ["Obtain a stack of any Item", "Easy", "Overworld"],
+      ["Obtain Activator Rail", "Medium", "Overworld"],
+      ["Obtain all Copper Tools", "Easy", "Overworld"],
+      ["Obtain all Diamond Tools", "Hard", "Overworld"],
+      ["Obtain all Golden Tools", "Easy", "Overworld"],
+      ["Obtain all Iron Tools", "Easy", "Overworld"],
+      ["Obtain all Stone Tools", "Easy", "Overworld"],
+      ["Obtain all Wooden Tools", "Easy", "Overworld"],
+      ["Obtain Amethyst Block", "Easy", "Overworld"],
+      ["Obtain Ancient Debris", "Hard", "Nether"],
+      ["Obtain Bamboo Mosaic Stairs", "Easy", "Overworld"],
+      ["Obtain Bell", "Easy", "Overworld"],
+      ["Obtain Block of Resin", "Medium", "Overworld"],
+      ["Obtain Bone Block", "Easy", "Overworld"],
+      ["Obtain Bookshelf", "Easy", "Overworld"],
+      ["Obtain Bottle o' Enchanting", "Medium", "Overworld"],
+      ["Obtain Brick Wall", "Easy", "Overworld"],
+      ["Obtain Bucket of Sulfur Cube", "Hard", "Overworld"],
+      ["Obtain Bucket of Tropical Fish", "Medium", "Overworld"],
+      ["Obtain Clock", "Easy", "Overworld"],
+      ["Obtain Coal Block", "Easy", "Overworld"],
+      ["Obtain Cobweb", "Medium", "Overworld"],
+      ["Obtain Colored Glazed Terracotta", "Medium", "Overworld"],
+      ["Obtain Colored Harness", "Medium", "Overworld"],
+      ["Obtain Copper Chest", "Easy", "Overworld"],
+      ["Obtain Daylight Detector", "Medium", "Nether"],
+      ["Obtain Dead Bush", "Easy", "Overworld"],
+      ["Obtain Detector Rail", "Medium", "Overworld"],
+      ["Obtain Dispenser", "Easy", "Overworld"],
+      ["Obtain Dragon Egg", "Hard", "End"],
+      ["Obtain Dried Kelp Block", "Easy", "Overworld"],
+      ["Obtain Emerald Block", "Medium", "Overworld"],
+      ["Obtain End Rod", "Hard", "End"],
+      ["Obtain Ender Chest", "Hard", "Nether"],
+      ["Obtain every type of Furnace", "Easy", "Overworld"],
+      ["Obtain every type of Minecart (excluding Furnace Minecart)", "Medium", "Overworld"],
+      ["Obtain every type of Pumpkin", "Easy", "Overworld"],
+      ["Obtain every type of Raw Ore Block", "Medium", "Overworld"],
+      ["Obtain every type of Torch", "Medium", "Nether"],
+      ["Obtain Flowering Azalea", "Medium", "Overworld"],
+      ["Obtain Gilded Blackstone", "Medium", "Nether"],
+      ["Obtain Heart Of The Sea", "Medium", "Overworld"],
+      ["Obtain Lodestone", "Medium", "Overworld"],
+      ["Obtain Mossy Stone Brick Wall", "Easy", "Overworld"],
+      ["Obtain Mud Brick Wall", "Easy", "Overworld"],
+      ["Obtain Netherite Scrap", "Hard", "Nether"],
+      ["Obtain Observer", "Medium", "Nether"],
+      ["Obtain Piston", "Easy", "Overworld"],
+      ["Obtain Polished Calcite Brick Wall", "Medium", "Overworld"],
+      ["Obtain Pottery Sherd", "Medium", "Overworld"],
+      ["Obtain Powder Snow Bucket", "Medium", "Overworld"],
+      ["Obtain Powered Rail", "Easy", "Overworld"],
+      ["Obtain Red Nether Brick Stairs", "Medium", "Nether"],
+      ["Obtain Redstone Comparator", "Medium", "Nether"],
+      ["Obtain Redstone Lamp", "Medium", "Nether"],
+      ["Obtain Redstone Repeater", "Easy", "Overworld"],
+      ["Obtain Resin Brick Wall", "Medium", "Overworld"],
+      ["Obtain Scaffolding", "Easy", "Overworld"],
+      ["Obtain Smooth Basalt", "Easy", "Overworld"],
+      ["Obtain Smooth Quartz Stairs", "Medium", "Nether"],
+      ["Obtain Snow Brick Wall", "Easy", "Overworld"],
+      ["Obtain Soul Campfire", "Easy", "Nether"],
+      ["Obtain Soul Lantern", "Easy", "Nether"],
+      ["Obtain Sponge", "Hard", "Overworld"],
+      ["Obtain Straw Bed", "Easy", "Overworld"],
+      ["Obtain Suspicious Block", "Medium", "Overworld"],
+      ["Obtain Tinted Glass", "Medium", "Overworld"],
+      ["Obtain TNT", "Easy", "Overworld"],
+      ["Obtain Wither Skeleton Skull", "Hard", "Nether"],
+      ["Place a Hanging Sign", "Easy", "Overworld"],
+      ["Place Painting", "Easy", "Overworld"],
+      ["Play a Music Disc in Jukebox", "Medium", "Overworld"],
+      ["Pot any plant in Flower Pot", "Easy", "Overworld"],
+      ["Put a Bundle in a Bundle", "Easy", "Overworld"],
+      ["Put Item Frame in an Item Frame", "Easy", "Overworld"],
+      ["Put Wolf Armor on Wolf", "Medium", "Overworld"],
+      ["Reach Bedrock", "Easy", "Overworld"],
+      ["Reach height limit", "Easy", "Overworld"],
+      ["Reach XP level 10", "Easy", "Overworld"],
+      ["Reach XP level 20", "Medium", "Overworld"],
+      ["Remove Effect using Milk Bucket", "Easy", "Overworld"],
+      ["Ride a Geyser", "Medium", "Overworld"],
+      ["Ride a Horse", "Easy", "Overworld"],
+      ["Ride a Minecart", "Easy", "Overworld"],
+      ["Shoot Firework from Crossbow", "Medium", "Overworld"],
+      ["Sit on Colored Cushion", "Easy", "Overworld"],
+      ["Sprint 1km", "Easy", "Overworld"],
+      ["Spy on 10 Unique Mobs", "Easy", "Overworld"],
+      ["Spy on 15 Unique Mobs", "Medium", "Overworld"],
+      ["Spy on 20 Unique Mobs", "Hard", "Overworld"],
+      ["Spy on 25 Unique Mobs", "Hard", "Overworld"],
+      ["Spy on Enderman", "Easy", "Overworld"],
+      ["Spy on Iron Golem", "Easy", "Overworld"],
+      ["Spy on Piglin Brute", "Medium", "Nether"],
+      ["Take 200 damage", "Medium", "Overworld"],
+      ["Tame a Cat", "Easy", "Overworld"],
+      ["Tame a Horse", "Easy", "Overworld"],
+      ["Tame a Nautilus", "Hard", "Overworld"],
+      ["Tame a Parrot", "Medium", "Overworld"],
+      ["Tame a Wolf", "Easy", "Overworld"],
+      ["Teleport through Nether Portal using Ender Pearl", "Medium", "Nether"],
+      ["Toot a Goat Horn", "Medium", "Overworld"],
+      ["Trade with a Villager", "Easy", "Overworld"],
+      ["Tune a Note Block", "Easy", "Overworld"],
+      ["Use Anvil", "Medium", "Overworld"],
+      ["Use Brewing Stand", "Medium", "Nether"],
+      ["Use Brush on Suspicious Sand/Gravel", "Medium", "Overworld"],
+      ["Use Carrot on a Stick to boost a Pig", "Easy", "Overworld"],
+      ["Use Cartography Table", "Easy", "Overworld"],
+      ["Use Cauldron to wash something", "Easy", "Overworld"],
+      ["Use Enchanting Table", "Medium", "Overworld"],
+      ["Use Glow Ink on Crimson or Warped Sign", "Easy", "Nether"],
+      ["Use Glow Ink on Crimson Sign", "Easy", "Nether"],
+      ["Use Glow Ink on Warped Sign", "Easy", "Nether"],
+      ["Use Grindstone", "Easy", "Overworld"],
+      ["Use Loom to design a Banner", "Easy", "Overworld"],
+      ["Use Smithing Table", "Easy", "Overworld"],
+      ["Use Stonecutter", "Easy", "Overworld"],
+      ["Visit all Cave Biomes", "Hard", "Overworld"],
+      ["Visit All Nether Biomes", "Hard", "Nether"],
+      ["Wear a Carved Pumpkin for 5 minutes", "Medium", "Overworld"],
+      ["Wear a Chain Armor Piece", "Medium", "Overworld"],
+      ["Wear Colored Leather Armor Piece", "Easy", "Overworld"],
+      ["Wear Full Armor with different materials", "Medium", "Overworld"],
+      ["Wear Full Copper Armor", "Easy", "Overworld"],
+      ["Wear Full Diamond Armor", "Hard", "Overworld"],
+      ["Wear Full Enchanted Armor", "Hard", "Overworld"],
+      ["Wear Full Golden Armor", "Medium", "Overworld"],
+      ["Wear Full Iron Armor", "Easy", "Overworld"],
+      ["Wear Full Leather Armor", "Medium", "Overworld"],
+      ["Wear Full Leather Armor, in different colors", "Medium", "Overworld"],
+      ["Write a Book", "Easy", "Overworld"],
+    ];
+
+    function buildDefaultPool() {
+      return DEFAULT_OBJECTIVES_RAW.map((item, idx) => ({
+        id: 'obj_' + (idx + 1),
+        text: item[0],
+        difficulty: item[1],
+        dimension: item[2],
+        enabled: true,
+      }));
+    }
+
+    // =========================================================================
+    // 2. SEEDED PRNG (Mulberry32)
+    // =========================================================================
+    function hashString(str) {
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    function createPRNG(seedStr) {
+      let a = hashString(seedStr || 'default');
+      return function () {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function shuffleWithPRNG(arr, rng) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    function generateRandomSeed() {
+      const words = ['BEDROCK', 'NETHER', 'BASTION', 'ENDER', 'DIAMOND', 'WARDEN', 'GHAST', 'BLAZE', 'LOCKOUT', 'SPEED', 'CRAFT', 'IRON'];
+      const w = words[Math.floor(Math.random() * words.length)];
+      const num = Math.floor(1000 + Math.random() * 9000);
+      return `${w}-${num}`;
+    }
+
+    // =========================================================================
+    // 3. GLOBAL APP STATE
+    // =========================================================================
+    const STORAGE_KEY_POOL = 'bedrock_lockout_pool_v1';
+    const STORAGE_KEY_HISTORY = 'bedrock_lockout_history_v1';
+
+    let appState = {
+      activeTab: 'lobby',
+      pool: [],
+      history: [],
+      // Networking
+      role: 'local', // 'local' | 'host' | 'guest'
+      peer: null,
+      conn: null,
+      roomCode: '',
+      connected: false,
+      localClaimAs: 'red', // used in local/hotseat mode
+      sepView: 'both', // 'both' | 'red' | 'blue'
+
+      // Players
+      players: {
+        red: { name: 'Red Player' },
+        blue: { name: 'Blue Player' },
+      },
+
+      // Match Settings
+      settings: {
+        mode: 'shared',      // 'shared' | 'separate'
+        size: 5,             // 5 | 3
+        genMethod: 'draft',  // 'draft' | 'instant'
+        timerEnabled: false,
+        timerMinutes: 30,
+        rerollsPerPlayer: 2,
+        seed: generateRandomSeed(),
+        difficulties: { Easy: true, Medium: true, Hard: true },
+        dimensions: { Overworld: true, Nether: true, End: true },
+      },
+
+      // Draft State
+      draft: null,
+      /*
+        {
+          active: true,
+          mode: 'shared'|'separate',
+          size: 5|3,
+          totalSlots: 25|9|50|18,
+          deck: [obj, ...], // shuffled seeded pool
+          deckIndex: 0,
+          turn: 'red'|'blue',
+          rerolls: { red: 2, blue: 2 },
+          choices: [obj1, obj2],
+          sharedBoard: [obj, ...],
+          redBoard: [obj, ...],
+          blueBoard: [obj, ...],
+          discardedIds: [...],
+          seed: '...'
+        }
+      */
+
+      // Match State
+      match: null,
+      /*
+        {
+          active: true,
+          finished: false,
+          winner: null | 'red' | 'blue' | 'draw',
+          winReason: '',
+          mode: 'shared'|'separate',
+          size: 5|3,
+          seed: '...',
+          targetScore: 13|5|25|9,
+          sharedBoard: [{ ...obj, claimedBy: null|'red'|'blue' }],
+          redBoard: [{ ...obj, claimedBy: null|'red' }],
+          blueBoard: [{ ...obj, claimedBy: null|'blue' }],
+          claimHistory: [{ board: 'shared'|'red'|'blue', index, prevOwner, newOwner }],
+          timerEnabled: false,
+          timerDurationSec: 1800,
+          timerStartedAt: null, // timestamp ms
+          timerExpired: false,
+          startedAt: Date.now()
+        }
+      */
+    };
+
+    let timerInterval = null;
+    let editingObjId = null;
+
+    // =========================================================================
+    // 4. STORAGE HELPERS
+    // =========================================================================
+    function loadPool() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_POOL);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            appState.pool = parsed;
+            return;
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to load pool from localStorage:', e);
+      }
+      appState.pool = buildDefaultPool();
+      savePool();
+    }
+
+    function savePool() {
+      try {
+        localStorage.setItem(STORAGE_KEY_POOL, JSON.stringify(appState.pool));
+      } catch (e) {
+        console.warn('Failed to save pool:', e);
+      }
+      updatePoolCounts();
+    }
+
+    function loadHistory() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY_HISTORY);
+        if (saved) appState.history = JSON.parse(saved) || [];
+      } catch (e) {
+        appState.history = [];
+      }
+    }
+
+    function saveHistory() {
+      try {
+        localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(appState.history.slice(0, 50)));
+      } catch (e) {}
+    }
+
+    // =========================================================================
+    // 5. TOAST & CUSTOM MODAL (No alert/confirm)
+    // =========================================================================
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        info: 'bg-slate-900 border-slate-700 text-slate-100',
+        success: 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200',
+        error: 'bg-red-950/95 border-red-500/50 text-red-200',
+        warn: 'bg-amber-950/95 border-amber-500/50 text-amber-200',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm font-semibold pop-in ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => el.remove(), 250);
+      }, 3200);
+    }
+
+    function showConfirmModal(title, message, onConfirm, confirmText = 'Confirm', danger = false) {
+      const overlay = document.getElementById('modal-overlay');
+      const titleEl = document.getElementById('modal-title');
+      const msgEl = document.getElementById('modal-message');
+      const confirmBtn = document.getElementById('modal-confirm');
+      const cancelBtn = document.getElementById('modal-cancel');
+
+      titleEl.textContent = title;
+      msgEl.textContent = message;
+      confirmBtn.textContent = confirmText;
+      confirmBtn.className = danger
+        ? 'px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold transition'
+        : 'px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition';
+
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+
+      const cleanup = () => {
+        overlay.classList.add('hidden');
+        overlay.classList.remove('flex');
+        confirmBtn.onclick = null;
+        cancelBtn.onclick = null;
+      };
+      cancelBtn.onclick = cleanup;
+      confirmBtn.onclick = () => {
+        cleanup();
+        if (onConfirm) onConfirm();
+      };
+    }
+
+    // =========================================================================
+    // 6. BADGE & STYLING HELPERS
+    // =========================================================================
+    function diffBadge(diff) {
+      if (diff === 'Easy') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+      if (diff === 'Medium') return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+      return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+    }
+
+    function dimBadge(dim) {
+      if (dim === 'Overworld') return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+      if (dim === 'Nether') return 'bg-orange-500/15 text-orange-300 border-orange-500/30';
+      return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+    }
+
+    function getEligibleObjectives() {
+      const { difficulties, dimensions } = appState.settings;
+      return appState.pool.filter(o =>
+        o.enabled && difficulties[o.difficulty] && dimensions[o.dimension]
+      );
+    }
+
+    function getRequiredObjectivesCount() {
+      const squares = appState.settings.size * appState.settings.size;
+      return appState.settings.mode === 'shared' ? squares : squares * 2;
+    }
+
+    // =========================================================================
+    // 7. TAB NAVIGATION
+    // =========================================================================
+    function switchTab(tabName) {
+      appState.activeTab = tabName;
+      ['lobby', 'pool', 'draft', 'board', 'history'].forEach(t => {
+        const sec = document.getElementById(`view-${t}`);
+        if (sec) sec.classList.toggle('hidden', t !== tabName);
+      });
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        const isActive = btn.dataset.tab === tabName;
+        btn.className = isActive
+          ? 'nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-1.5 bg-emerald-600 text-white shadow-sm'
+          : 'nav-tab px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 text-slate-400 hover:text-white hover:bg-slate-800';
+      });
+      if (tabName === 'pool') renderPoolTable();
+      if (tabName === 'draft') renderDraftView();
+      if (tabName === 'board') renderMatchView();
+      if (tabName === 'history') renderHistoryView();
+    }
+
+    // =========================================================================
+    // 8. PEERJS MULTIPLAYER SYNC
+    // =========================================================================
+    function makeRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      return code;
+    }
+
+    function sendNet(payload) {
+      if (appState.conn && appState.conn.open) {
+        try {
+          appState.conn.send(payload);
+        } catch (e) {
+          console.error('PeerJS send failed:', e);
+        }
+      }
+    }
+
+    function updateNetUI() {
+      const badge = document.getElementById('net-status-badge');
+      const codeBox = document.getElementById('room-code-box');
+      const codeDisplay = document.getElementById('room-code-display');
+      const btnCreate = document.getElementById('btn-create-room');
+      const btnLeave = document.getElementById('btn-leave-room');
+      const guestLock = document.getElementById('guest-lock-notice');
+      const startBtn = document.getElementById('btn-start-match');
+
+      if (appState.role === 'local') {
+        badge.textContent = 'Local / Solo';
+        badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700';
+        codeBox.classList.add('hidden');
+        btnCreate.classList.remove('hidden');
+        btnLeave.classList.add('hidden');
+        guestLock.classList.add('hidden');
+        startBtn.disabled = false;
+        startBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+      } else if (appState.role === 'host') {
+        codeBox.classList.remove('hidden');
+        codeDisplay.textContent = appState.roomCode;
+        btnCreate.classList.add('hidden');
+        btnLeave.classList.remove('hidden');
+        guestLock.classList.add('hidden');
+        startBtn.disabled = false;
+        startBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+        if (appState.connected) {
+          badge.textContent = 'Host • Connected';
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/40';
+        } else {
+          badge.textContent = 'Host • Waiting...';
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/40';
+        }
+      } else if (appState.role === 'guest') {
+        codeBox.classList.add('hidden');
+        btnCreate.classList.add('hidden');
+        btnLeave.classList.remove('hidden');
+        guestLock.classList.remove('hidden');
+        startBtn.disabled = true;
+        startBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        if (appState.connected) {
+          badge.textContent = `Guest • ${appState.roomCode}`;
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/40';
+        } else {
+          badge.textContent = 'Connecting...';
+          badge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/40';
+        }
+      }
+    }
+
+    function disconnectRoom(silent = false) {
+      if (appState.conn) { try { appState.conn.close(); } catch (e) {} }
+      if (appState.peer) { try { appState.peer.destroy(); } catch (e) {} }
+      appState.peer = null;
+      appState.conn = null;
+      appState.role = 'local';
+      appState.connected = false;
+      appState.roomCode = '';
+      updateNetUI();
+      if (!silent) showToast('Disconnected. Switched back to Local mode.', 'info');
+    }
+
+    function createRoom() {
+      if (typeof Peer === 'undefined') {
+        showToast('PeerJS library failed to load. Check your internet connection.', 'error');
+        return;
+      }
+      disconnectRoom(true);
+      const code = makeRoomCode();
+      appState.role = 'host';
+      appState.roomCode = code;
+      updateNetUI();
+
+      const peer = new Peer(`br-lockout-${code}`);
+      appState.peer = peer;
+
+      peer.on('open', () => {
+        showToast(`Room ${code} created! Share the code with your opponent.`, 'success');
+        updateNetUI();
+      });
+
+      peer.on('connection', (conn) => {
+        if (appState.conn && appState.conn.open) {
+          conn.close();
+          return;
+        }
+        appState.conn = conn;
+        setupConnectionListeners(conn);
+      });
+
+      peer.on('error', (err) => {
+        showToast(`PeerJS error: ${err.type || err.message}`, 'error');
+        if (err.type === 'unavailable-id') disconnectRoom(true);
+      });
+    }
+
+    function joinRoom() {
+      if (typeof Peer === 'undefined') {
+        showToast('PeerJS library failed to load.', 'error');
+        return;
+      }
+      const raw = document.getElementById('input-join-code').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (raw.length < 4) {
+        showToast('Please enter a valid room code.', 'warn');
+        return;
+      }
+      disconnectRoom(true);
+      appState.role = 'guest';
+      appState.roomCode = raw;
+      updateNetUI();
+
+      const peer = new Peer();
+      appState.peer = peer;
+
+      peer.on('open', () => {
+        const conn = peer.connect(`br-lockout-${raw}`, { reliable: true });
+        appState.conn = conn;
+        setupConnectionListeners(conn);
+      });
+
+      peer.on('error', (err) => {
+        showToast(`Could not connect: ${err.type || err.message}`, 'error');
+        disconnectRoom(true);
+      });
+    }
+
+    function setupConnectionListeners(conn) {
+      conn.on('open', () => {
+        appState.connected = true;
+        updateNetUI();
+        showToast(appState.role === 'host' ? 'Opponent joined the room!' : 'Connected to host!', 'success');
+
+        if (appState.role === 'host') {
+          sendNet({
+            type: 'FULL_SYNC',
+            settings: appState.settings,
+            players: appState.players,
+            draft: appState.draft,
+            match: appState.match,
+          });
+        } else {
+          sendNet({
+            type: 'PLAYER_NAME',
+            team: 'blue',
+            name: appState.players.blue.name,
+          });
+        }
+      });
+
+      conn.on('data', (data) => {
+        handleNetMessage(data);
+      });
+
+      conn.on('close', () => {
+        appState.connected = false;
+        appState.conn = null;
+        updateNetUI();
+        showToast('Opponent disconnected.', 'warn');
+      });
+    }
+
+    function handleNetMessage(msg) {
+      if (!msg || !msg.type) return;
+
+      switch (msg.type) {
+        case 'FULL_SYNC':
+          appState.settings = msg.settings;
+          appState.players = msg.players;
+          appState.draft = msg.draft;
+          appState.match = msg.match;
+          syncSettingsUI();
+          if (appState.match && appState.match.active) {
+            switchTab('board');
+            startTimerLoop();
+          } else if (appState.draft && appState.draft.active) {
+            switchTab('draft');
+          }
+          break;
+
+        case 'SETTINGS_UPDATE':
+          appState.settings = msg.settings;
+          syncSettingsUI();
+          break;
+
+        case 'PLAYER_NAME':
+          if (msg.team === 'red' || msg.team === 'blue') {
+            appState.players[msg.team].name = msg.name;
+            document.getElementById(`input-${msg.team}-name`).value = msg.name;
+            renderDraftView();
+            renderMatchView();
+          }
+          break;
+
+        case 'START_DRAFT':
+          appState.draft = msg.draft;
+          appState.match = null;
+          stopTimerLoop();
+          switchTab('draft');
+          showToast('Draft phase started!', 'success');
+          break;
+
+        case 'DRAFT_PICK':
+          applyDraftPick(msg.choiceIndex, false);
+          break;
+
+        case 'DRAFT_REROLL':
+          applyDraftReroll(false);
+          break;
+
+        case 'START_MATCH':
+          appState.match = msg.match;
+          appState.draft = null;
+          switchTab('board');
+          startTimerLoop();
+          showToast('Match started! Good luck!', 'success');
+          break;
+
+        case 'CLAIM':
+          applyClaim(msg.boardType, msg.index, msg.team, msg.timestamp, false);
+          break;
+
+        case 'UNDO':
+          applyUndo(false);
+          break;
+
+        case 'CLEAR':
+          applyClearClaims(false);
+          break;
+
+        case 'ABORT_DRAFT':
+          appState.draft = null;
+          switchTab('lobby');
+          showToast('Draft was cancelled.', 'info');
+          break;
+      }
+    }
+
+    // =========================================================================
+    // 9. LOBBY & SETTINGS UI SYNC
+    // =========================================================================
+    function syncSettingsUI() {
+      const s = appState.settings;
+      document.querySelectorAll('.setting-btn-mode').forEach(b => {
+        const active = b.dataset.settingMode === s.mode;
+        b.className = active
+          ? 'setting-btn-mode py-2.5 px-3 rounded-xl border text-xs font-bold transition bg-emerald-500/20 border-emerald-400 text-emerald-200'
+          : 'setting-btn-mode py-2.5 px-3 rounded-xl border text-xs font-bold transition bg-slate-950 border-slate-700 text-slate-400 hover:border-slate-500';
+      });
+      document.querySelectorAll('.setting-btn-size').forEach(b => {
+        const active = Number(b.dataset.settingSize) === s.size;
+        b.className = active
+          ? 'setting-btn-size py-2.5 px-3 rounded-xl border text-xs font-bold transition bg-emerald-500/20 border-emerald-400 text-emerald-200'
+          : 'setting-btn-size py-2.5 px-3 rounded-xl border text-xs font-bold transition bg-slate-950 border-slate-700 text-slate-400 hover:border-slate-500';
+      });
+      document.querySelectorAll('.setting-btn-gen').forEach(b => {
+        const active = b.dataset.settingGen === s.genMethod;
+        b.className = active
+          ? 'setting-btn-gen py-2.5 px-3 rounded-xl border text-xs font-bold transition bg-emerald-500/20 border-emerald-400 text-emerald-200'
+          : 'setting-btn-gen py-2.5 px-3 rounded-xl border text-xs font-bold transition bg-slate-950 border-slate-700 text-slate-400 hover:border-slate-500';
+      });
+
+      document.getElementById('input-rerolls').value = s.rerollsPerPlayer;
+      document.getElementById('toggle-timer').checked = s.timerEnabled;
+      document.getElementById('input-timer-minutes').value = s.timerMinutes;
+      document.getElementById('input-seed').value = s.seed;
+
+      const wrap = document.getElementById('timer-duration-wrap');
+      if (s.timerEnabled) {
+        wrap.classList.remove('opacity-50', 'pointer-events-none');
+      } else {
+        wrap.classList.add('opacity-50', 'pointer-events-none');
+      }
+
+      document.querySelectorAll('.filter-diff-btn').forEach(b => {
+        const d = b.dataset.filterDiff;
+        const on = s.difficulties[d];
+        b.className = on
+          ? `filter-diff-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition ${diffBadge(d)}`
+          : 'filter-diff-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition bg-slate-950 border-slate-800 text-slate-500 line-through';
+      });
+      document.querySelectorAll('.filter-dim-btn').forEach(b => {
+        const d = b.dataset.filterDim;
+        const on = s.dimensions[d];
+        b.className = on
+          ? `filter-dim-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition ${dimBadge(d)}`
+          : 'filter-dim-btn px-3 py-1.5 rounded-xl border text-xs font-bold transition bg-slate-950 border-slate-800 text-slate-500 line-through';
+      });
+
+      updatePoolCounts();
+    }
+
+    function updatePoolCounts() {
+      const enabled = appState.pool.filter(o => o.enabled).length;
+      const eligible = getEligibleObjectives().length;
+      const req = getRequiredObjectivesCount();
+
+      document.getElementById('nav-pool-count').textContent = enabled;
+      const eligEl = document.getElementById('lobby-eligible-count');
+      if (eligEl) {
+        eligEl.textContent = `${eligible} (need ${req})`;
+        eligEl.className = eligible >= req
+          ? 'font-mono font-bold text-emerald-400'
+          : 'font-mono font-bold text-red-400';
+      }
+    }
+
+    function broadcastSettingsIfHost() {
+      if (appState.role === 'host' && appState.connected) {
+        sendNet({ type: 'SETTINGS_UPDATE', settings: appState.settings });
+      }
+    }
+
+    // =========================================================================
+    // 10. STARTING A MATCH (Instant Random OR MCSR Draft)
+    // =========================================================================
+    function startMatchFromLobby() {
+      if (appState.role === 'guest') {
+        showToast('Only the host can start the match.', 'warn');
+        return;
+      }
+
+      const eligible = getEligibleObjectives();
+      const needed = getRequiredObjectivesCount();
+      if (eligible.length < needed) {
+        showToast(`Not enough objectives! Need at least ${needed}, but only ${eligible.length} match your filters.`, 'error');
+        return;
+      }
+
+      const seed = (document.getElementById('input-seed').value.trim() || generateRandomSeed());
+      appState.settings.seed = seed;
+      document.getElementById('input-seed').value = seed;
+
+      const rng = createPRNG(seed);
+      const deck = shuffleWithPRNG(eligible, rng);
+
+      if (appState.settings.genMethod === 'draft') {
+        const firstTurn = rng() < 0.5 ? 'red' : 'blue';
+        const choices = deck.slice(0, 2);
+        appState.draft = {
+          active: true,
+          mode: appState.settings.mode,
+          size: appState.settings.size,
+          totalSlots: needed,
+          deck,
+          deckIndex: 2,
+          turn: firstTurn,
+          rerolls: {
+            red: appState.settings.rerollsPerPlayer,
+            blue: appState.settings.rerollsPerPlayer,
+          },
+          choices,
+          sharedBoard: [],
+          redBoard: [],
+          blueBoard: [],
+          discardedIds: [],
+          seed,
+        };
+        appState.match = null;
+        stopTimerLoop();
+        sendNet({ type: 'START_DRAFT', draft: appState.draft });
+        switchTab('draft');
+        showToast(`Draft started! ${appState.players[firstTurn].name} picks first.`, 'success');
+      } else {
+        // Instant Random Board
+        const squares = appState.settings.size * appState.settings.size;
+        let sharedBoard = [], redBoard = [], blueBoard = [];
+        if (appState.settings.mode === 'shared') {
+          sharedBoard = deck.slice(0, squares).map(o => ({ ...o, claimedBy: null }));
+        } else {
+          redBoard = deck.slice(0, squares).map(o => ({ ...o, claimedBy: null }));
+          blueBoard = deck.slice(squares, squares * 2).map(o => ({ ...o, claimedBy: null }));
+        }
+        launchMatchObject(sharedBoard, redBoard, blueBoard, seed);
+      }
+    }
+
+    function launchMatchObject(sharedBoard, redBoard, blueBoard, seed) {
+      const size = appState.settings.size;
+      const mode = appState.settings.mode;
+      const targetScore = mode === 'shared'
+        ? (size === 5 ? 13 : 5)
+        : (size * size);
+
+      appState.match = {
+        active: true,
+        finished: false,
+        winner: null,
+        winReason: '',
+        mode,
+        size,
+        seed,
+        targetScore,
+        sharedBoard,
+        redBoard,
+        blueBoard,
+        claimHistory: [],
+        timerEnabled: appState.settings.timerEnabled,
+        timerDurationSec: Math.max(1, Number(appState.settings.timerMinutes) || 30) * 60,
+        timerStartedAt: null,
+        timerExpired: false,
+        startedAt: Date.now(),
+      };
+      appState.draft = null;
+      sendNet({ type: 'START_MATCH', match: appState.match });
+      switchTab('board');
+      startTimerLoop();
+      showToast('Match board ready! First claim starts the timer.', 'success');
+    }
+
+    // =========================================================================
+    // 11. MCSR-STYLE DRAFT LOGIC
+    // =========================================================================
+    function isMyDraftTurn() {
+      if (!appState.draft || !appState.draft.active) return false;
+      if (appState.role === 'local') return true;
+      if (appState.role === 'host') return appState.draft.turn === 'red';
+      if (appState.role === 'guest') return appState.draft.turn === 'blue';
+      return false;
+    }
+
+    function applyDraftPick(choiceIndex, broadcast = true) {
+      const d = appState.draft;
+      if (!d || !d.active || !d.choices[choiceIndex]) return;
+
+      const picked = d.choices[choiceIndex];
+      const discarded = d.choices[choiceIndex === 0 ? 1 : 0];
+      if (discarded) d.discardedIds.push(discarded.id);
+
+      if (d.mode === 'shared') {
+        d.sharedBoard.push({ ...picked, claimedBy: null });
+      } else {
+        if (d.turn === 'red') d.redBoard.push({ ...picked, claimedBy: null });
+        else d.blueBoard.push({ ...picked, claimedBy: null });
+      }
+
+      if (broadcast) sendNet({ type: 'DRAFT_PICK', choiceIndex });
+
+      const filled = d.mode === 'shared'
+        ? d.sharedBoard.length
+        : d.redBoard.length + d.blueBoard.length;
+
+      if (filled >= d.totalSlots) {
+        d.active = false;
+        showToast('Draft complete! Starting match...', 'success');
+        if (appState.role === 'local' || appState.role === 'host') {
+          launchMatchObject(d.sharedBoard, d.redBoard, d.blueBoard, d.seed);
+        }
+        return;
+      }
+
+      // Deal next 2 choices (fallback recycle discarded if deck ever runs low)
+      d.turn = d.turn === 'red' ? 'blue' : 'red';
+      dealNextDraftChoices(d);
+      renderDraftView();
+    }
+
+    function applyDraftReroll(broadcast = true) {
+      const d = appState.draft;
+      if (!d || !d.active) return;
+      if (d.rerolls[d.turn] <= 0) {
+        showToast('No rerolls remaining for this player!', 'warn');
+        return;
+      }
+      d.rerolls[d.turn] -= 1;
+      d.choices.forEach(c => { if (c) d.discardedIds.push(c.id); });
+      dealNextDraftChoices(d);
+      if (broadcast) sendNet({ type: 'DRAFT_REROLL' });
+      showToast(`${appState.players[d.turn].name} used a reroll!`, 'info');
+      renderDraftView();
+    }
+
+    function dealNextDraftChoices(d) {
+      const next = [];
+      const usedIds = new Set([
+        ...d.sharedBoard.map(x => x.id),
+        ...d.redBoard.map(x => x.id),
+        ...d.blueBoard.map(x => x.id),
+      ]);
+
+      while (next.length < 2 && d.deckIndex < d.deck.length) {
+        const cand = d.deck[d.deckIndex++];
+        if (!usedIds.has(cand.id) && !next.some(n => n.id === cand.id)) {
+          next.push(cand);
+        }
+      }
+
+      // Fallback if deck exhausted due to heavy rerolling: pull from unused discarded items
+      if (next.length < 2) {
+        for (const cand of d.deck) {
+          if (next.length >= 2) break;
+          if (!usedIds.has(cand.id) && !next.some(n => n.id === cand.id)) {
+            next.push(cand);
+          }
+        }
+      }
+
+      d.choices = next;
+    }
+
+    function renderDraftView() {
+      const empty = document.getElementById('draft-empty-state');
+      const ui = document.getElementById('draft-active-ui');
+      const d = appState.draft;
+
+      if (!d || !d.active) {
+        empty.classList.remove('hidden');
+        ui.classList.add('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+      ui.classList.remove('hidden');
+
+      const filled = d.mode === 'shared'
+        ? d.sharedBoard.length
+        : d.redBoard.length + d.blueBoard.length;
+      const pct = Math.min(100, Math.round((filled / d.totalSlots) * 100));
+
+      const turnPill = document.getElementById('draft-turn-pill');
+      const isRed = d.turn === 'red';
+      turnPill.textContent = `${appState.players[d.turn].name}'s Turn`;
+      turnPill.className = isRed
+        ? 'px-4 py-2 rounded-xl font-black text-sm uppercase tracking-wider turn-pulse bg-red-500/20 text-red-300 border border-red-500/50 shadow-red-glow'
+        : 'px-4 py-2 rounded-xl font-black text-sm uppercase tracking-wider turn-pulse bg-blue-500/20 text-blue-300 border border-blue-500/50 shadow-blue-glow';
+
+      document.getElementById('draft-progress-label').textContent = `Drafting Slot ${Math.min(filled + 1, d.totalSlots)} of ${d.totalSlots}`;
+      document.getElementById('draft-mode-sub').innerHTML = `${d.mode === 'shared' ? 'Shared Lockout' : 'Separate Race'} ${d.size}×${d.size} • Seed: <span class="font-mono text-slate-300">${escapeHtml(d.seed)}</span>`;
+      document.getElementById('draft-progress-bar').style.width = `${pct}%`;
+
+      document.getElementById('draft-red-name').textContent = appState.players.red.name;
+      document.getElementById('draft-blue-name').textContent = appState.players.blue.name;
+      document.getElementById('draft-red-rerolls').textContent = d.rerolls.red;
+      document.getElementById('draft-blue-rerolls').textContent = d.rerolls.blue;
+
+      const canAct = isMyDraftTurn();
+      const rerollBtn = document.getElementById('btn-draft-reroll');
+      rerollBtn.disabled = !canAct || d.rerolls[d.turn] <= 0;
+      rerollBtn.textContent = `Reroll Choices (${d.rerolls[d.turn]} left)`;
+
+      const waitNote = document.getElementById('draft-wait-note');
+      waitNote.classList.toggle('hidden', canAct);
+
+      const grid = document.getElementById('draft-choices-grid');
+      grid.innerHTML = '';
+      d.choices.forEach((obj, idx) => {
+        const card = document.createElement('button');
+        card.disabled = !canAct;
+        card.className = `group text-left p-6 rounded-2xl border-2 transition-all duration-150 pop-in ${
+          canAct
+            ? (isRed
+              ? 'bg-slate-900/90 border-slate-700 hover:border-red-400 hover:bg-red-950/20 hover:shadow-red-glow cursor-pointer'
+              : 'bg-slate-900/90 border-slate-700 hover:border-blue-400 hover:bg-blue-950/20 hover:shadow-blue-glow cursor-pointer')
+            : 'bg-slate-900/50 border-slate-800 opacity-70 cursor-not-allowed'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md border ${diffBadge(obj.difficulty)}">${obj.difficulty}</span>
+              <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md border ${dimBadge(obj.dimension)}">${obj.dimension}</span>
+            </div>
+            <span class="text-[11px] font-mono text-slate-500">Choice ${idx + 1}</span>
+          </div>
+          <p class="text-lg sm:text-xl font-extrabold text-white group-hover:text-emerald-200 transition leading-snug">${escapeHtml(obj.text)}</p>
+          <p class="mt-4 text-xs font-semibold ${canAct ? 'text-slate-400 group-hover:text-white' : 'text-slate-600'}">
+            ${canAct ? 'Click to add to board →' : 'Waiting for opponent...'}
+          </p>
+        `;
+        card.onclick = () => {
+          if (canAct) applyDraftPick(idx, true);
+        };
+        grid.appendChild(card);
+      });
+
+      // Render Board Preview
+      const preview = document.getElementById('draft-preview-container');
+      const total = d.size * d.size;
+      if (d.mode === 'shared') {
+        preview.className = 'grid grid-cols-1';
+        preview.innerHTML = renderMiniGridHTML('Shared Board', d.sharedBoard, d.size, total, 'emerald');
+      } else {
+        preview.className = 'grid grid-cols-1 md:grid-cols-2 gap-4';
+        preview.innerHTML =
+          renderMiniGridHTML(`${appState.players.red.name}'s Board`, d.redBoard, d.size, total, 'red') +
+          renderMiniGridHTML(`${appState.players.blue.name}'s Board`, d.blueBoard, d.size, total, 'blue');
+      }
+    }
+
+    function renderMiniGridHTML(title, items, size, total, accent) {
+      const colorCls = accent === 'red' ? 'text-red-400' : accent === 'blue' ? 'text-blue-400' : 'text-emerald-400';
+      let cells = '';
+      for (let i = 0; i < total; i++) {
+        const obj = items[i];
+        cells += obj
+          ? `<div class="p-1.5 rounded-lg bg-slate-800/90 border border-slate-700 text-[10px] leading-tight text-slate-100 font-medium flex items-center justify-center text-center min-h-[40px] truncate-cell" title="${escapeHtml(obj.text)}">${escapeHtml(obj.text)}</div>`
+          : `<div class="p-1.5 rounded-lg bg-slate-950/60 border border-dashed border-slate-800 text-[10px] text-slate-600 flex items-center justify-center min-h-[40px]">${i + 1}</div>`;
+      }
+      return `
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold ${colorCls}">${escapeHtml(title)}</span>
+            <span class="text-[11px] font-mono text-slate-400">${items.length}/${total}</span>
+          </div>
+          <div class="grid gap-1.5" style="grid-template-columns: repeat(${size}, minmax(0, 1fr));">
+            ${cells}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 12. ACTIVE MATCH BOARD, CLAIMS, TIMER & WIN CONDITIONS
+    // =========================================================================
+    function getScores(m) {
+      if (m.mode === 'shared') {
+        let red = 0, blue = 0;
+        m.sharedBoard.forEach(c => {
+          if (c.claimedBy === 'red') red++;
+          else if (c.claimedBy === 'blue') blue++;
+        });
+        return { red, blue };
+      } else {
+        const red = m.redBoard.filter(c => c.claimedBy === 'red').length;
+        const blue = m.blueBoard.filter(c => c.claimedBy === 'blue').length;
+        return { red, blue };
+      }
+    }
+
+    function applyClaim(boardType, index, team, timestamp = Date.now(), broadcast = true) {
+      const m = appState.match;
+      if (!m || !m.active || m.finished) return;
+
+      const board = boardType === 'shared' ? m.sharedBoard : (boardType === 'red' ? m.redBoard : m.blueBoard);
+      const cell = board[index];
+      if (!cell) return;
+
+      // In Shared Lockout, cannot steal opponent's claimed square
+      if (m.mode === 'shared' && cell.claimedBy && cell.claimedBy !== team) {
+        if (broadcast) showToast('Locked out! Opponent already claimed this square.', 'warn');
+        return;
+      }
+
+      const prevOwner = cell.claimedBy;
+      const newOwner = prevOwner === team ? null : team; // toggle own claim off if clicked again
+      cell.claimedBy = newOwner;
+      m.claimHistory.push({ board: boardType, index, prevOwner, newOwner });
+
+      // Start timer on first claim
+      if (m.timerEnabled && !m.timerStartedAt && newOwner !== null) {
+        m.timerStartedAt = timestamp;
+      }
+
+      if (broadcast) {
+        sendNet({ type: 'CLAIM', boardType, index, team, timestamp });
+      }
+
+      checkWinCondition();
+      renderMatchView();
+    }
+
+    function applyUndo(broadcast = true) {
+      const m = appState.match;
+      if (!m || m.claimHistory.length === 0) return;
+
+      const last = m.claimHistory.pop();
+      const board = last.board === 'shared' ? m.sharedBoard : (last.board === 'red' ? m.redBoard : m.blueBoard);
+      if (board[last.index]) board[last.index].claimedBy = last.prevOwner;
+
+      if (m.finished && !m.timerExpired) {
+        m.finished = false;
+        m.winner = null;
+        m.winReason = '';
+      }
+
+      if (broadcast) sendNet({ type: 'UNDO' });
+      renderMatchView();
+    }
+
+    function applyClearClaims(broadcast = true) {
+      const m = appState.match;
+      if (!m) return;
+      m.sharedBoard.forEach(c => c.claimedBy = null);
+      m.redBoard.forEach(c => c.claimedBy = null);
+      m.blueBoard.forEach(c => c.claimedBy = null);
+      m.claimHistory = [];
+      m.timerStartedAt = null;
+      m.timerExpired = false;
+      m.finished = false;
+      m.winner = null;
+      m.winReason = '';
+      if (broadcast) sendNet({ type: 'CLEAR' });
+      renderMatchView();
+      showToast('All claims cleared.', 'info');
+    }
+
+    function checkWinCondition() {
+      const m = appState.match;
+      if (!m || m.finished) return;
+      const scores = getScores(m);
+
+      if (scores.red >= m.targetScore) {
+        finishMatch('red', `Reached ${m.targetScore} squares first!`);
+      } else if (scores.blue >= m.targetScore) {
+        finishMatch('blue', `Reached ${m.targetScore} squares first!`);
+      }
+    }
+
+    function finishMatch(winner, reason) {
+      const m = appState.match;
+      if (!m || m.finished) return;
+      m.finished = true;
+      m.winner = winner;
+      m.winReason = reason;
+
+      const scores = getScores(m);
+      appState.history.unshift({
+        id: Date.now(),
+        date: new Date().toLocaleString(),
+        winner,
+        redName: appState.players.red.name,
+        blueName: appState.players.blue.name,
+        redScore: scores.red,
+        blueScore: scores.blue,
+        mode: m.mode,
+        size: m.size,
+        seed: m.seed,
+        reason,
+      });
+      saveHistory();
+      renderMatchView();
+    }
+
+    function startTimerLoop() {
+      stopTimerLoop();
+      timerInterval = setInterval(() => {
+        if (!appState.match || !appState.match.active) return;
+        updateTimerDisplay();
+      }, 250);
+      updateTimerDisplay();
+    }
+
+    function stopTimerLoop() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+    }
+
+    function formatTime(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    function updateTimerDisplay() {
+      const m = appState.match;
+      const disp = document.getElementById('board-timer-display');
+      const status = document.getElementById('board-timer-status');
+      if (!m || !disp) return;
+
+      if (!m.timerEnabled) {
+        disp.textContent = '∞';
+        status.textContent = 'No Timer';
+        status.className = 'text-[11px] font-semibold text-slate-400 mt-0.5';
+        return;
+      }
+
+      if (!m.timerStartedAt) {
+        disp.textContent = formatTime(m.timerDurationSec);
+        status.textContent = 'Starts on first claim';
+        status.className = 'text-[11px] font-semibold text-emerald-400 mt-0.5';
+        return;
+      }
+
+      const elapsed = (Date.now() - m.timerStartedAt) / 1000;
+      const remaining = Math.max(0, m.timerDurationSec - elapsed);
+      disp.textContent = formatTime(remaining);
+
+      if (remaining <= 0 && !m.finished) {
+        m.timerExpired = true;
+        const scores = getScores(m);
+        if (scores.red > scores.blue) finishMatch('red', `Time expired! Higher score (${scores.red} vs ${scores.blue}).`);
+        else if (scores.blue > scores.red) finishMatch('blue', `Time expired! Higher score (${scores.blue} vs ${scores.red}).`);
+        else finishMatch('draw', `Time expired in a tie (${scores.red} - ${scores.blue}).`);
+      }
+
+      if (remaining <= 60 && remaining > 0) {
+        status.textContent = 'Final minute!';
+        status.className = 'text-[11px] font-bold text-red-400 mt-0.5';
+      } else if (remaining <= 0) {
+        status.textContent = 'Time Expired';
+        status.className = 'text-[11px] font-bold text-red-400 mt-0.5';
+      } else {
+        status.textContent = 'Match Live';
+        status.className = 'text-[11px] font-semibold text-amber-300 mt-0.5';
+      }
+    }
+
+    function renderMatchView() {
+      const empty = document.getElementById('board-empty-state');
+      const ui = document.getElementById('board-active-ui');
+      const m = appState.match;
+
+      if (!m || !m.active) {
+        empty.classList.remove('hidden');
+        ui.classList.add('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+      ui.classList.remove('hidden');
+
+      const scores = getScores(m);
+      document.getElementById('board-red-name').textContent = appState.players.red.name;
+      document.getElementById('board-blue-name').textContent = appState.players.blue.name;
+      document.getElementById('board-red-score').textContent = scores.red;
+      document.getElementById('board-blue-score').textContent = scores.blue;
+      document.getElementById('board-target-red').textContent = m.targetScore;
+      document.getElementById('board-target-blue').textContent = m.targetScore;
+      document.getElementById('board-meta-label').textContent = `${m.mode === 'shared' ? 'Shared Lockout' : 'Separate Race'} ${m.size}×${m.size} • Seed: ${m.seed}`;
+
+      // Local claim toggle visibility
+      const localToggle = document.getElementById('local-claim-toggle');
+      localToggle.classList.toggle('hidden', appState.role !== 'local');
+      document.getElementById('btn-claim-as-red').className = appState.localClaimAs === 'red'
+        ? 'px-3 py-1 rounded-lg text-xs font-bold border bg-red-500/25 border-red-400 text-red-200'
+        : 'px-3 py-1 rounded-lg text-xs font-bold border bg-slate-950 border-slate-700 text-slate-400';
+      document.getElementById('btn-claim-as-blue').className = appState.localClaimAs === 'blue'
+        ? 'px-3 py-1 rounded-lg text-xs font-bold border bg-blue-500/25 border-blue-400 text-blue-200'
+        : 'px-3 py-1 rounded-lg text-xs font-bold border bg-slate-950 border-slate-700 text-slate-400';
+
+      // Separate view switcher
+      const sepSwitcher = document.getElementById('separate-board-switcher');
+      sepSwitcher.classList.toggle('hidden', m.mode !== 'separate');
+      document.querySelectorAll('.sep-view-btn').forEach(b => {
+        const active = b.dataset.sepView === appState.sepView;
+        b.className = active
+          ? 'sep-view-btn px-2.5 py-1 rounded-lg text-xs font-bold transition bg-slate-800 text-white'
+          : 'sep-view-btn px-2.5 py-1 rounded-lg text-xs font-bold transition text-slate-400 hover:text-white';
+      });
+
+      // Undo button
+      document.getElementById('btn-undo-claim').disabled = m.claimHistory.length === 0;
+
+      // Victory Banner
+      const vBanner = document.getElementById('victory-banner');
+      if (m.finished) {
+        vBanner.classList.remove('hidden');
+        const vTitle = document.getElementById('victory-title');
+        const vSub = document.getElementById('victory-subtitle');
+        if (m.winner === 'red') {
+          vBanner.className = 'rounded-2xl p-6 text-center border border-red-500/60 bg-gradient-to-br from-red-950/90 to-slate-900 shadow-red-glow pop-in space-y-3';
+          vTitle.textContent = `${appState.players.red.name} WINS!`;
+          vTitle.className = 'text-2xl sm:text-4xl font-black tracking-tight uppercase text-red-400';
+        } else if (m.winner === 'blue') {
+          vBanner.className = 'rounded-2xl p-6 text-center border border-blue-500/60 bg-gradient-to-br from-blue-950/90 to-slate-900 shadow-blue-glow pop-in space-y-3';
+          vTitle.textContent = `${appState.players.blue.name} WINS!`;
+          vTitle.className = 'text-2xl sm:text-4xl font-black tracking-tight uppercase text-blue-400';
+        } else {
+          vBanner.className = 'rounded-2xl p-6 text-center border border-amber-500/60 bg-gradient-to-br from-amber-950/80 to-slate-900 pop-in space-y-3';
+          vTitle.textContent = 'DRAW!';
+          vTitle.className = 'text-2xl sm:text-4xl font-black tracking-tight uppercase text-amber-300';
+        }
+        vSub.textContent = `${m.winReason} Final Score: ${scores.red} – ${scores.blue}`;
+      } else {
+        vBanner.classList.add('hidden');
+      }
+
+      // Render Board(s)
+      const area = document.getElementById('boards-render-area');
+      area.innerHTML = '';
+
+      if (m.mode === 'shared') {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'max-w-4xl mx-auto';
+        wrapper.appendChild(buildBoardElement(m.sharedBoard, 'shared', m.size, ''));
+        area.appendChild(wrapper);
+      } else {
+        const gridWrap = document.createElement('div');
+        if (appState.sepView === 'both') {
+          gridWrap.className = 'grid grid-cols-1 xl:grid-cols-2 gap-6';
+          gridWrap.appendChild(buildBoardElement(m.redBoard, 'red', m.size, `${appState.players.red.name}'s Board (${scores.red}/${m.targetScore})`));
+          gridWrap.appendChild(buildBoardElement(m.blueBoard, 'blue', m.size, `${appState.players.blue.name}'s Board (${scores.blue}/${m.targetScore})`));
+        } else if (appState.sepView === 'red') {
+          gridWrap.className = 'max-w-4xl mx-auto';
+          gridWrap.appendChild(buildBoardElement(m.redBoard, 'red', m.size, `${appState.players.red.name}'s Board (${scores.red}/${m.targetScore})`));
+        } else {
+          gridWrap.className = 'max-w-4xl mx-auto';
+          gridWrap.appendChild(buildBoardElement(m.blueBoard, 'blue', m.size, `${appState.players.blue.name}'s Board (${scores.blue}/${m.targetScore})`));
+        }
+        area.appendChild(gridWrap);
+      }
+
+      updateTimerDisplay();
+    }
+
+    function buildBoardElement(boardArr, boardType, size, heading) {
+      const container = document.createElement('div');
+      container.className = 'space-y-2';
+
+      if (heading) {
+        const h = document.createElement('h3');
+        h.className = `text-sm font-black uppercase tracking-wider px-1 ${boardType === 'red' ? 'text-red-400' : 'text-blue-400'}`;
+        h.textContent = heading;
+        container.appendChild(h);
+      }
+
+      const grid = document.createElement('div');
+      grid.className = `grid gap-2 sm:gap-2.5`;
+      grid.style.gridTemplateColumns = `repeat(${size}, minmax(0, 1fr))`;
+
+      boardArr.forEach((cell, idx) => {
+        const btn = document.createElement('button');
+        const claimed = cell.claimedBy;
+        const sizeCls = size === 5
+          ? 'min-h-[76px] sm:min-h-[96px] p-2 sm:p-2.5 text-[10px] sm:text-xs'
+          : 'min-h-[110px] sm:min-h-[135px] p-3 text-xs sm:text-sm';
+
+        let colorCls = 'bg-slate-900/95 border-slate-700/80 hover:border-slate-500 text-slate-100';
+        if (claimed === 'red') {
+          colorCls = 'bg-red-600/85 border-red-400 text-white shadow-red-glow';
+        } else if (claimed === 'blue') {
+          colorCls = 'bg-blue-600/85 border-blue-400 text-white shadow-blue-glow';
+        }
+
+        btn.className = `board-cell relative rounded-xl border-2 flex flex-col items-center justify-center text-center font-bold leading-snug break-words ${sizeCls} ${colorCls}`;
+
+        const diffDotColor = cell.difficulty === 'Easy' ? 'bg-emerald-400' : cell.difficulty === 'Medium' ? 'bg-amber-400' : 'bg-rose-400';
+        btn.innerHTML = `
+          <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${claimed ? 'bg-white/60' : diffDotColor}" title="${cell.difficulty} • ${cell.dimension}"></span>
+          <span>${escapeHtml(cell.text)}</span>
+        `;
+
+        btn.onclick = () => {
+          let actorTeam = appState.localClaimAs;
+          if (appState.role === 'host') actorTeam = 'red';
+          else if (appState.role === 'guest') actorTeam = 'blue';
+
+          // In Separate mode online, only let you click your own board
+          if (appState.match.mode === 'separate' && appState.role !== 'local' && boardType !== actorTeam) {
+            showToast("That's your opponent's board!", 'warn');
+            return;
+          }
+          // In Separate mode local, clicking a board claims for that board's owner
+          const claimTeam = appState.match.mode === 'separate' ? boardType : actorTeam;
+          applyClaim(boardType, idx, claimTeam, Date.now(), true);
+        };
+
+        grid.appendChild(btn);
+      });
+
+      container.appendChild(grid);
+      return container;
+    }
+
+    // =========================================================================
+    // 13. OBJECTIVE POOL MANAGER
+    // =========================================================================
+    function getFilteredPoolItems() {
+      const q = document.getElementById('pool-search').value.trim().toLowerCase();
+      const diff = document.getElementById('pool-filter-diff').value;
+      const dim = document.getElementById('pool-filter-dim').value;
+      const status = document.getElementById('pool-filter-status').value;
+
+      return appState.pool.filter(o => {
+        if (q && !o.text.toLowerCase().includes(q)) return false;
+        if (diff !== 'ALL' && o.difficulty !== diff) return false;
+        if (dim !== 'ALL' && o.dimension !== dim) return false;
+        if (status === 'ENABLED' && !o.enabled) return false;
+        if (status === 'DISABLED' && o.enabled) return false;
+        return true;
+      });
+    }
+
+    function renderPoolTable() {
+      const items = getFilteredPoolItems();
+      const tbody = document.getElementById('pool-tbody');
+      tbody.innerHTML = '';
+
+      document.getElementById('pool-showing-count').textContent = items.length;
+      document.getElementById('pool-total-count').textContent = appState.pool.length;
+      document.getElementById('pool-enabled-count').textContent = appState.pool.filter(o => o.enabled).length;
+
+      items.forEach(o => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-800/40 transition';
+        tr.innerHTML = `
+          <td class="py-2.5 px-4 text-center">
+            <input type="checkbox" ${o.enabled ? 'checked' : ''} class="w-4 h-4 rounded accent-emerald-500 cursor-pointer" data-toggle-id="${o.id}" />
+          </td>
+          <td class="py-2.5 px-4 font-medium ${o.enabled ? 'text-slate-100' : 'text-slate-500 line-through'}">${escapeHtml(o.text)}</td>
+          <td class="py-2.5 px-4">
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md border ${diffBadge(o.difficulty)}">${o.difficulty}</span>
+          </td>
+          <td class="py-2.5 px-4">
+            <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md border ${dimBadge(o.dimension)}">${o.dimension}</span>
+          </td>
+          <td class="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
+            <button data-edit-id="${o.id}" class="text-xs font-semibold text-sky-400 hover:text-sky-300">Edit</button>
+            <button data-del-id="${o.id}" class="text-xs font-semibold text-red-400 hover:text-red-300">Del</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('[data-toggle-id]').forEach(cb => {
+        cb.onchange = () => {
+          const obj = appState.pool.find(x => x.id === cb.dataset.toggleId);
+          if (obj) {
+            obj.enabled = cb.checked;
+            savePool();
+            renderPoolTable();
+          }
+        };
+      });
+
+      tbody.querySelectorAll('[data-edit-id]').forEach(btn => {
+        btn.onclick = () => openObjModal(btn.dataset.editId);
+      });
+
+      tbody.querySelectorAll('[data-del-id]').forEach(btn => {
+        btn.onclick = () => {
+          const obj = appState.pool.find(x => x.id === btn.dataset.delId);
+          if (!obj) return;
+          showConfirmModal('Delete Objective', `Remove "${obj.text}" from your pool?`, () => {
+            appState.pool = appState.pool.filter(x => x.id !== obj.id);
+            savePool();
+            renderPoolTable();
+            showToast('Objective deleted.', 'info');
+          }, 'Delete', true);
+        };
+      });
+    }
+
+    function openObjModal(id = null) {
+      editingObjId = id;
+      const modal = document.getElementById('obj-modal');
+      const title = document.getElementById('obj-modal-title');
+      const textEl = document.getElementById('obj-modal-text');
+      const diffEl = document.getElementById('obj-modal-diff');
+      const dimEl = document.getElementById('obj-modal-dim');
+
+      if (id) {
+        const obj = appState.pool.find(x => x.id === id);
+        if (!obj) return;
+        title.textContent = 'Edit Objective';
+        textEl.value = obj.text;
+        diffEl.value = obj.difficulty;
+        dimEl.value = obj.dimension;
+      } else {
+        title.textContent = 'Add Custom Objective';
+        textEl.value = '';
+        diffEl.value = 'Easy';
+        dimEl.value = 'Overworld';
+      }
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      textEl.focus();
+    }
+
+    function closeObjModal() {
+      const modal = document.getElementById('obj-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      editingObjId = null;
+    }
+
+    // =========================================================================
+    // 14. MATCH HISTORY VIEW
+    // =========================================================================
+    function renderHistoryView() {
+      const list = document.getElementById('history-list');
+      if (appState.history.length === 0) {
+        list.innerHTML = `<div class="bg-slate-900/70 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">No completed matches yet.</div>`;
+        return;
+      }
+      list.innerHTML = appState.history.map(h => {
+        const winCls = h.winner === 'red' ? 'text-red-400' : h.winner === 'blue' ? 'text-blue-400' : 'text-amber-300';
+        const winTxt = h.winner === 'red' ? `${h.redName} Won` : h.winner === 'blue' ? `${h.blueName} Won` : 'Draw';
+        return `
+          <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="font-black text-sm uppercase ${winCls}">${escapeHtml(winTxt)}</span>
+                <span class="text-xs px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-mono">${h.mode === 'shared' ? 'Shared' : 'Separate'} ${h.size}×${h.size}</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-1">${escapeHtml(h.reason || '')} • Seed: <span class="font-mono text-slate-300">${escapeHtml(h.seed)}</span></p>
+            </div>
+            <div class="flex items-center gap-4">
+              <div class="font-mono font-black text-lg">
+                <span class="text-red-400">${h.redScore}</span>
+                <span class="text-slate-600 mx-1">–</span>
+                <span class="text-blue-400">${h.blueScore}</span>
+              </div>
+              <span class="text-[11px] text-slate-500 whitespace-nowrap">${escapeHtml(h.date)}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // 15. INITIALIZATION & EVENT LISTENERS
+    // =========================================================================
+    function init() {
+      loadPool();
+      loadHistory();
+      syncSettingsUI();
+      updateNetUI();
+      switchTab('lobby');
+
+      // Nav tabs
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.onclick = () => switchTab(btn.dataset.tab);
+      });
+
+      // Player names
+      document.getElementById('input-red-name').oninput = (e) => {
+        appState.players.red.name = e.target.value || 'Red Player';
+        if (appState.connected && appState.role === 'host') {
+          sendNet({ type: 'PLAYER_NAME', team: 'red', name: appState.players.red.name });
+        }
+      };
+      document.getElementById('input-blue-name').oninput = (e) => {
+        appState.players.blue.name = e.target.value || 'Blue Player';
+        if (appState.connected && appState.role === 'guest') {
+          sendNet({ type: 'PLAYER_NAME', team: 'blue', name: appState.players.blue.name });
+        }
+      };
+
+      // Room buttons
+      document.getElementById('btn-create-room').onclick = createRoom;
+      document.getElementById('btn-join-room').onclick = joinRoom;
+      document.getElementById('btn-leave-room').onclick = () => disconnectRoom(false);
+      document.getElementById('btn-copy-code').onclick = () => {
+        const code = appState.roomCode;
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        ta.remove();
+        showToast(`Copied room code: ${code}`, 'success');
+      };
+
+      // Settings buttons
+      document.querySelectorAll('.setting-btn-mode').forEach(b => {
+        b.onclick = () => {
+          if (appState.role === 'guest') return;
+          appState.settings.mode = b.dataset.settingMode;
+          syncSettingsUI();
+          broadcastSettingsIfHost();
+        };
+      });
+      document.querySelectorAll('.setting-btn-size').forEach(b => {
+        b.onclick = () => {
+          if (appState.role === 'guest') return;
+          appState.settings.size = Number(b.dataset.settingSize);
+          syncSettingsUI();
+          broadcastSettingsIfHost();
+        };
+      });
+      document.querySelectorAll('.setting-btn-gen').forEach(b => {
+        b.onclick = () => {
+          if (appState.role === 'guest') return;
+          appState.settings.genMethod = b.dataset.settingGen;
+          syncSettingsUI();
+          broadcastSettingsIfHost();
+        };
+      });
+      document.getElementById('input-rerolls').onchange = (e) => {
+        if (appState.role === 'guest') return;
+        appState.settings.rerollsPerPlayer = Math.max(0, Math.min(10, Number(e.target.value) || 0));
+        syncSettingsUI();
+        broadcastSettingsIfHost();
+      };
+      document.getElementById('toggle-timer').onchange = (e) => {
+        if (appState.role === 'guest') return;
+        appState.settings.timerEnabled = e.target.checked;
+        syncSettingsUI();
+        broadcastSettingsIfHost();
+      };
+      document.getElementById('input-timer-minutes').onchange = (e) => {
+        if (appState.role === 'guest') return;
+        appState.settings.timerMinutes = Math.max(1, Math.min(180, Number(e.target.value) || 30));
+        broadcastSettingsIfHost();
+      };
+      document.querySelectorAll('.timer-preset-btn').forEach(b => {
+        b.onclick = () => {
+          if (appState.role === 'guest') return;
+          appState.settings.timerMinutes = Number(b.dataset.timerPreset);
+          document.getElementById('input-timer-minutes').value = appState.settings.timerMinutes;
+          broadcastSettingsIfHost();
+        };
+      });
+      document.getElementById('input-seed').oninput = (e) => {
+        if (appState.role === 'guest') return;
+        appState.settings.seed = e.target.value;
+        broadcastSettingsIfHost();
+      };
+      document.getElementById('btn-random-seed').onclick = () => {
+        if (appState.role === 'guest') return;
+        appState.settings.seed = generateRandomSeed();
+        syncSettingsUI();
+        broadcastSettingsIfHost();
+      };
+
+      document.querySelectorAll('.filter-diff-btn').forEach(b => {
+        b.onclick = () => {
+          if (appState.role === 'guest') return;
+          const d = b.dataset.filterDiff;
+          appState.settings.difficulties[d] = !appState.settings.difficulties[d];
+          syncSettingsUI();
+          broadcastSettingsIfHost();
+        };
+      });
+      document.querySelectorAll('.filter-dim-btn').forEach(b => {
+        b.onclick = () => {
+          if (appState.role === 'guest') return;
+          const d = b.dataset.filterDim;
+          appState.settings.dimensions[d] = !appState.settings.dimensions[d];
+          syncSettingsUI();
+          broadcastSettingsIfHost();
+        };
+      });
+
+      document.getElementById('btn-start-match').onclick = startMatchFromLobby;
+
+      // Draft actions
+      document.getElementById('btn-draft-reroll').onclick = () => {
+        if (isMyDraftTurn()) applyDraftReroll(true);
+      };
+      document.getElementById('btn-abort-draft').onclick = () => {
+        showConfirmModal('Cancel Draft', 'Are you sure you want to cancel the current draft?', () => {
+          appState.draft = null;
+          sendNet({ type: 'ABORT_DRAFT' });
+          switchTab('lobby');
+        }, 'Cancel Draft', true);
+      };
+
+      // Board controls
+      document.getElementById('btn-claim-as-red').onclick = () => { appState.localClaimAs = 'red'; renderMatchView(); };
+      document.getElementById('btn-claim-as-blue').onclick = () => { appState.localClaimAs = 'blue'; renderMatchView(); };
+      document.querySelectorAll('.sep-view-btn').forEach(b => {
+        b.onclick = () => { appState.sepView = b.dataset.sepView; renderMatchView(); };
+      });
+      document.getElementById('btn-undo-claim').onclick = () => applyUndo(true);
+      document.getElementById('btn-clear-claims').onclick = () => {
+        showConfirmModal('Clear All Claims', 'Reset all claimed squares and reset the match timer?', () => {
+          applyClearClaims(true);
+        }, 'Clear All', true);
+      };
+      const doRematch = () => {
+        if (appState.role === 'guest') {
+          showToast('Only the host can start a rematch.', 'warn');
+          return;
+        }
+        appState.settings.seed = generateRandomSeed();
+        syncSettingsUI();
+        startMatchFromLobby();
+      };
+      document.getElementById('btn-rematch').onclick = doRematch;
+      document.getElementById('btn-victory-rematch').onclick = doRematch;
+
+      // Pool Manager controls
+      ['pool-search', 'pool-filter-diff', 'pool-filter-dim', 'pool-filter-status'].forEach(id => {
+        document.getElementById(id).addEventListener('input', renderPoolTable);
+        document.getElementById(id).addEventListener('change', renderPoolTable);
+      });
+      document.getElementById('btn-pool-enable-filtered').onclick = () => {
+        getFilteredPoolItems().forEach(o => o.enabled = true);
+        savePool();
+        renderPoolTable();
+      };
+      document.getElementById('btn-pool-disable-filtered').onclick = () => {
+        getFilteredPoolItems().forEach(o => o.enabled = false);
+        savePool();
+        renderPoolTable();
+      };
+      document.getElementById('btn-pool-add').onclick = () => openObjModal(null);
+      document.getElementById('obj-modal-cancel').onclick = closeObjModal;
+      document.getElementById('obj-modal-save').onclick = () => {
+        const text = document.getElementById('obj-modal-text').value.trim();
+        const difficulty = document.getElementById('obj-modal-diff').value;
+        const dimension = document.getElementById('obj-modal-dim').value;
+        if (!text) { showToast('Objective name cannot be empty.', 'warn'); return; }
+        if (editingObjId) {
+          const obj = appState.pool.find(x => x.id === editingObjId);
+          if (obj) { obj.text = text; obj.difficulty = difficulty; obj.dimension = dimension; }
+          showToast('Objective updated.', 'success');
+        } else {
+          appState.pool.unshift({ id: 'custom_' + Date.now(), text, difficulty, dimension, enabled: true });
+          showToast('Custom objective added!', 'success');
+        }
+        savePool();
+        closeObjModal();
+        renderPoolTable();
+      };
+      document.getElementById('btn-pool-export').onclick = () => {
+        const blob = new Blob([JSON.stringify(appState.pool, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'bedrock-lockout-pool.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Pool exported as JSON.', 'success');
+      };
+      document.getElementById('input-pool-import').onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(reader.result);
+            if (!Array.isArray(parsed) || !parsed.length) throw new Error('Invalid format');
+            appState.pool = parsed.map((o, i) => ({
+              id: o.id || `imp_${i}_${Date.now()}`,
+              text: String(o.text || '').trim(),
+              difficulty: ['Easy', 'Medium', 'Hard'].includes(o.difficulty) ? o.difficulty : 'Medium',
+              dimension: ['Overworld', 'Nether', 'End'].includes(o.dimension) ? o.dimension : 'Overworld',
+              enabled: o.enabled !== false,
+            })).filter(o => o.text);
+            savePool();
+            renderPoolTable();
+            showToast(`Imported ${appState.pool.length} objectives!`, 'success');
+          } catch (err) {
+            showToast('Invalid JSON file.', 'error');
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(file);
+      };
+      document.getElementById('btn-pool-reset').onclick = () => {
+        showConfirmModal('Reset Objective Pool', 'This will restore all default Bedrock objectives and remove custom edits.', () => {
+          appState.pool = buildDefaultPool();
+          savePool();
+          renderPoolTable();
+          showToast('Reset to default Bedrock pool.', 'success');
+        }, 'Reset', true);
+      };
+
+      // History clear
+      document.getElementById('btn-clear-history').onclick = () => {
+        showConfirmModal('Clear Match History', 'Delete all saved match records from this browser?', () => {
+          appState.history = [];
+          saveHistory();
+          renderHistoryView();
+        }, 'Clear', true);
+      };
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
